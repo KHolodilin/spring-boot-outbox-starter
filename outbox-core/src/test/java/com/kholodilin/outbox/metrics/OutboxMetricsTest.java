@@ -31,5 +31,40 @@ class OutboxMetricsTest {
     void noopDoesNotThrow() {
         OutboxMetrics.noop().incrementEnqueue("c", "t");
         OutboxMetrics.noop().incrementPublish("c", "t", "failure");
+        OutboxMetrics.noop().registerQueueGauges("c", new AtomicInteger(), AtomicInteger::get, value -> 0.0);
+    }
+
+    @Test
+    void nullOrBlankEventTypeIsUnknown() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OutboxMetrics metrics = new OutboxMetrics(registry);
+
+        metrics.incrementEnqueue("default", null);
+        metrics.incrementEnqueue("default", " ");
+        metrics.incrementDequeue("default", null);
+        metrics.incrementPublish("default", " ", "failure");
+        metrics.recordPublishSeconds("default", null, 1_000L);
+        metrics.incrementRecovery("default", null);
+
+        assertThat(registry.find("outbox.enqueue")
+                        .tag("eventType", "unknown")
+                        .counter()
+                        .count())
+                .isEqualTo(2.0);
+        assertThat(registry.find("outbox.dequeue")
+                        .tag("eventType", "unknown")
+                        .counter()
+                        .count())
+                .isEqualTo(1.0);
+        assertThat(registry.find("outbox.publish")
+                        .tag("eventType", "unknown")
+                        .counter()
+                        .count())
+                .isEqualTo(1.0);
+        assertThat(registry.find("outbox.recovery")
+                        .tag("eventType", "unknown")
+                        .counter()
+                        .count())
+                .isEqualTo(1.0);
     }
 }

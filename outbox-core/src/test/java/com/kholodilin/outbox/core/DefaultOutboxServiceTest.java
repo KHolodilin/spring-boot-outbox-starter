@@ -130,6 +130,48 @@ class DefaultOutboxServiceTest {
     }
 
     @Test
+    void appendRequiresActualTransactionWhenSynchronizationIsActive() {
+        DefaultOutboxService service = serviceWithDefault();
+        TransactionSynchronizationManager.initSynchronization();
+
+        assertThatThrownBy(() -> service.eventType("X")
+                        .aggregateId("1")
+                        .partitionKey("k")
+                        .payload("{}")
+                        .append())
+                .isInstanceOf(MissingOutboxTransactionException.class);
+    }
+
+    @Test
+    void appendRejectsNullRequiredFields() {
+        DefaultOutboxService service = serviceWithDefault();
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+
+        assertThatThrownBy(() -> service.eventType("X")
+                        .aggregateId(null)
+                        .partitionKey("k")
+                        .payload("{}")
+                        .append())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("aggregateId");
+        assertThatThrownBy(() -> service.eventType("X")
+                        .aggregateId("1")
+                        .partitionKey(null)
+                        .payload("{}")
+                        .append())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("partitionKey");
+        assertThatThrownBy(() -> service.eventType("X")
+                        .aggregateId("1")
+                        .partitionKey("k")
+                        .payload((String) null)
+                        .append())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("payload");
+    }
+
+    @Test
     void payloadObjectWrapsJsonFailures() {
         DefaultOutboxService service = serviceWithDefault();
         assertThatThrownBy(() -> service.eventType("X")

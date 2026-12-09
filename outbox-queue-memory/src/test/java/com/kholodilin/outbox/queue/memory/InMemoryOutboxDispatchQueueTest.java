@@ -6,6 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class InMemoryOutboxDispatchQueueTest {
 
@@ -30,5 +31,25 @@ class InMemoryOutboxDispatchQueueTest {
         assertThat(drained).containsExactly(2L, 1L);
         queue.acknowledge(drained);
         assertThat(queue.size()).isZero();
+    }
+
+    @Test
+    void rejectsBadCapacityAndHandlesEmptyOperations() throws Exception {
+        assertThatThrownBy(() -> new InMemoryOutboxDispatchQueue(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new InMemoryOutboxDispatchQueue(-1)).isInstanceOf(IllegalArgumentException.class);
+
+        InMemoryOutboxDispatchQueue queue = new InMemoryOutboxDispatchQueue(2);
+        assertThat(queue.capacity()).isEqualTo(2);
+        assertThat(queue.drain(0)).isEmpty();
+        assertThat(queue.drain(-1)).isEmpty();
+        assertThat(queue.size()).isZero();
+        queue.acknowledge(null);
+        assertThat(queue.poll(Duration.ZERO)).isNull();
+
+        assertThat(queue.offer(1L)).isTrue();
+        assertThat(queue.poll(Duration.ofMillis(50))).isEqualTo(1L);
+        assertThat(queue.offer(1L)).isFalse();
+        queue.acknowledge(List.of(1L));
+        assertThat(queue.offer(1L)).isTrue();
     }
 }
