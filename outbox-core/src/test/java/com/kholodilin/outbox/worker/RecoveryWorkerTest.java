@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import com.kholodilin.outbox.channel.DefaultOutboxChannel;
 import com.kholodilin.outbox.channel.OutboxChannelProperties;
@@ -15,6 +17,7 @@ import com.kholodilin.outbox.spi.OutboxStore;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -109,11 +112,35 @@ class RecoveryWorkerTest {
         worker.close();
     }
 
+    @Test
+    void schedulerSwallowsRecoverFailures() throws Exception {
+        OutboxStore store = mock(OutboxStore.class);
+        CountDownLatch called = new CountDownLatch(1);
+        when(store.claimRecoverableIds(anyInt(), anyString(), any())).thenAnswer(invocation -> {
+            called.countDown();
+            throw new RuntimeException("db down");
+        });
+
+        DefaultOutboxChannel channel = new DefaultOutboxChannel(
+                "default", store, mock(OutboxDispatchQueue.class), null, props(true, Duration.ofMillis(1)));
+        RecoveryWorker worker = new RecoveryWorker(channel, "inst", OutboxMetrics.noop());
+        try {
+            assertThatCode(worker::start).doesNotThrowAnyException();
+            assertThat(called.await(3, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            assertThatCode(worker::close).doesNotThrowAnyException();
+        }
+    }
+
     private static OutboxRecord record(long id, String type) {
         return new OutboxRecord("default", id, type, "a", "p", "{}", Map.of(), null, 0, Instant.now());
     }
 
     private static OutboxChannelProperties props(boolean recoveryEnabled) {
+        return props(recoveryEnabled, Duration.ofSeconds(10));
+    }
+
+    private static OutboxChannelProperties props(boolean recoveryEnabled, Duration recoveryInterval) {
         return new OutboxChannelProperties(
                 "default",
                 "outbox_events",
@@ -128,7 +155,7 @@ class RecoveryWorkerTest {
                 Duration.ofSeconds(30),
                 5,
                 recoveryEnabled,
-                Duration.ofSeconds(10),
+                recoveryInterval,
                 500);
     }
 }
