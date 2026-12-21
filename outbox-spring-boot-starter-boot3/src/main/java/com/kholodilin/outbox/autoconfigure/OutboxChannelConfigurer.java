@@ -29,17 +29,10 @@ final class OutboxChannelConfigurer {
 
     private static OutboxChannelProperties merge(
             String name, OutboxProperties.Defaults defaults, OutboxProperties.Channel channel) {
-        OutboxProperties.Persistence persistence = channel != null && channel.getPersistence() != null
-                ? channel.getPersistence()
-                : new OutboxProperties.Persistence();
-        OutboxProperties.Queue queue =
-                channel != null && channel.getQueue() != null ? channel.getQueue() : new OutboxProperties.Queue();
-        OutboxProperties.Publisher publisher = channel != null && channel.getPublisher() != null
-                ? channel.getPublisher()
-                : new OutboxProperties.Publisher();
-        OutboxProperties.Recovery recovery = channel != null && channel.getRecovery() != null
-                ? channel.getRecovery()
-                : new OutboxProperties.Recovery();
+        OutboxProperties.Persistence persistence = persistenceOf(channel);
+        OutboxProperties.Queue queue = queueOf(channel);
+        OutboxProperties.Publisher publisher = publisherOf(channel);
+        OutboxProperties.Recovery recovery = recoveryOf(channel);
 
         String tableName = firstNonBlank(
                 persistence.getTableName(), defaults.getPersistence().getTableName(), defaultTableName(name));
@@ -87,6 +80,28 @@ final class OutboxChannelConfigurer {
                 recoveryEnabled,
                 recoveryInterval,
                 recoveryBatch);
+    }
+
+    private static OutboxProperties.Persistence persistenceOf(OutboxProperties.Channel channel) {
+        return channel != null && channel.getPersistence() != null
+                ? channel.getPersistence()
+                : new OutboxProperties.Persistence();
+    }
+
+    private static OutboxProperties.Queue queueOf(OutboxProperties.Channel channel) {
+        return channel != null && channel.getQueue() != null ? channel.getQueue() : new OutboxProperties.Queue();
+    }
+
+    private static OutboxProperties.Publisher publisherOf(OutboxProperties.Channel channel) {
+        return channel != null && channel.getPublisher() != null
+                ? channel.getPublisher()
+                : new OutboxProperties.Publisher();
+    }
+
+    private static OutboxProperties.Recovery recoveryOf(OutboxProperties.Channel channel) {
+        return channel != null && channel.getRecovery() != null
+                ? channel.getRecovery()
+                : new OutboxProperties.Recovery();
     }
 
     private static String defaultTableName(String channel) {

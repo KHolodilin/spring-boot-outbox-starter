@@ -16,14 +16,8 @@ import com.kholodilin.outbox.spi.OutboxSink;
 import com.kholodilin.outbox.spi.OutboxStore;
 import org.junit.jupiter.api.Test;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class PublisherWorkerTest {
 
@@ -81,7 +75,7 @@ class PublisherWorkerTest {
         PublisherWorker worker = new PublisherWorker(channel, "inst-1", null);
         worker.processOnce();
 
-        verify(store, org.mockito.Mockito.never()).claimByIds(anyList(), anyString(), any());
+        verify(store, never()).claimByIds(anyList(), anyString(), any());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.kholodilin.outbox.demo.kafka;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -72,7 +73,7 @@ class OutboxDemoKafkaIT {
         consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
 
         try (var consumer = new DefaultKafkaConsumerFactory<String, String>(consumerProps).createConsumer()) {
-            consumer.subscribe(java.util.List.of("payments.events"));
+            consumer.subscribe(List.of("payments.events"));
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
                 ConsumerRecord<String, String> record =
                         KafkaTestUtils.getSingleRecord(consumer, "payments.events", Duration.ofSeconds(5));

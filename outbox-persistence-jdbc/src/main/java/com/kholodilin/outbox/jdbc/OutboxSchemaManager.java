@@ -46,6 +46,10 @@ public final class OutboxSchemaManager {
             log.debug("Outbox table {} already exists", tableName);
             return;
         }
+        createSchema(tableName);
+    }
+
+    private void createSchema(String tableName) {
         String ddl = loadDdl().replace("${table_name}", tableName);
         try (Connection connection = dataSource.getConnection();
                 Statement statement = connection.createStatement()) {

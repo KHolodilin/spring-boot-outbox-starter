@@ -17,9 +17,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class PublisherWorkerLifecycleTest {
 
@@ -47,19 +46,15 @@ class PublisherWorkerLifecycleTest {
         OutboxStore store = mock(OutboxStore.class);
         OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
         when(queue.poll(any())).thenReturn(9L);
-        when(queue.drain(org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+        when(queue.drain(anyInt())).thenReturn(List.of());
         when(store.claimByIds(any(), any(), any())).thenReturn(List.of());
         when(store.findReenqueueableIds(any())).thenReturn(List.of(9L));
 
         DefaultOutboxChannel channel = new DefaultOutboxChannel(
-                "default",
-                store,
-                queue,
-                batch -> new com.kholodilin.outbox.model.OutboxPublishResult.AllSucceeded(),
-                props(true));
+                "default", store, queue, batch -> new OutboxPublishResult.AllSucceeded(), props(true));
         PublisherWorker worker = new PublisherWorker(channel, "i", OutboxMetrics.noop());
         worker.processOnce();
-        org.mockito.Mockito.verify(queue).offer(9L);
+        verify(queue).offer(9L);
     }
 
     @Test

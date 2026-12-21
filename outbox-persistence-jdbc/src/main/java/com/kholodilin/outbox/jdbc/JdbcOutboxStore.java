@@ -177,7 +177,7 @@ public final class JdbcOutboxStore implements OutboxStore {
                 + "status, retry_count, trace_parent, created_at";
     }
 
-    private OutboxRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
+    private OutboxRecord mapRow(ResultSet rs, int ignoredRowNum) throws SQLException {
         Timestamp created = rs.getTimestamp("created_at");
         return new OutboxRecord(
                 channelName,

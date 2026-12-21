@@ -148,8 +148,4 @@ class OutboxAutoConfigurationIT {
             return new DataSourceTransactionManager(dataSource);
         }
     }
-
-    private static OutboxPublishResult ok(List<OutboxRecord> batch) {
-        return new OutboxPublishResult.AllSucceeded();
-    }
 }
