@@ -1,6 +1,7 @@
 package com.kholodilin.outbox.autoconfigure;
 
 import java.time.Duration;
+import java.util.Map;
 
 import com.kholodilin.outbox.channel.DefaultOutboxChannel;
 import com.kholodilin.outbox.channel.MapOutboxChannelRegistry;
@@ -22,7 +23,7 @@ class OutboxHealthIndicatorTest {
         OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
         when(queue.pressure()).thenReturn(0.1);
         when(queue.size()).thenReturn(1);
-        OutboxHealthIndicator indicator = new OutboxHealthIndicator(new MapOutboxChannelRegistry(java.util.Map.of(
+        OutboxHealthIndicator indicator = new OutboxHealthIndicator(new MapOutboxChannelRegistry(Map.of(
                 "default", new DefaultOutboxChannel("default", mock(OutboxStore.class), queue, null, props(0.8)))));
         Health health = indicator.health();
         assertThat(health.getStatus()).isEqualTo(Status.UP);
@@ -33,7 +34,7 @@ class OutboxHealthIndicatorTest {
         OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
         when(queue.pressure()).thenReturn(0.95);
         when(queue.size()).thenReturn(95);
-        OutboxHealthIndicator indicator = new OutboxHealthIndicator(new MapOutboxChannelRegistry(java.util.Map.of(
+        OutboxHealthIndicator indicator = new OutboxHealthIndicator(new MapOutboxChannelRegistry(Map.of(
                 "default", new DefaultOutboxChannel("default", mock(OutboxStore.class), queue, null, props(0.8)))));
         Health health = indicator.health();
         assertThat(health.getStatus().getCode()).isEqualTo("OUTBOX_PRESSURE");

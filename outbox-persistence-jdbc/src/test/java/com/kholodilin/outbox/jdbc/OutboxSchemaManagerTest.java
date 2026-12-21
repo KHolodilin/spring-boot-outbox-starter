@@ -1,5 +1,6 @@
 package com.kholodilin.outbox.jdbc;
 
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
@@ -11,12 +12,8 @@ import com.kholodilin.outbox.channel.OutboxChannelProperties;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class OutboxSchemaManagerTest {
 
@@ -28,37 +25,22 @@ class OutboxSchemaManagerTest {
 
     @Test
     void validateFailsWhenMissing() throws Exception {
-        DataSource ds = mock(DataSource.class);
-        Connection connection = mock(Connection.class);
-        DatabaseMetaData meta = mock(DatabaseMetaData.class);
-        ResultSet rs = mock(ResultSet.class);
-        when(ds.getConnection()).thenReturn(connection);
-        when(connection.getMetaData()).thenReturn(meta);
-        when(meta.getTables(any(), any(), anyString(), any())).thenReturn(rs);
-        when(rs.next()).thenReturn(false);
+        SchemaMocks mocks = schemaMocks(false);
 
-        assertThatThrownBy(() ->
-                        new OutboxSchemaManager(ds).apply("outbox_events", OutboxChannelProperties.SchemaMode.VALIDATE))
+        assertThatThrownBy(() -> new OutboxSchemaManager(mocks.dataSource())
+                        .apply("outbox_events", OutboxChannelProperties.SchemaMode.VALIDATE))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("does not exist");
     }
 
     @Test
     void createExecutesDdl() throws Exception {
-        DataSource ds = mock(DataSource.class);
-        Connection connection = mock(Connection.class);
-        DatabaseMetaData meta = mock(DatabaseMetaData.class);
-        ResultSet rs = mock(ResultSet.class);
+        SchemaMocks mocks = schemaMocks(false);
         Statement statement = mock(Statement.class);
-        when(ds.getConnection()).thenReturn(connection);
-        when(connection.getMetaData()).thenReturn(meta);
-        when(meta.getTables(any(), any(), anyString(), any())).thenReturn(rs);
-        when(rs.next()).thenReturn(false);
-        when(connection.createStatement()).thenReturn(statement);
+        when(mocks.connection().createStatement()).thenReturn(statement);
 
-        new OutboxSchemaManager(ds).apply("outbox_events", OutboxChannelProperties.SchemaMode.CREATE);
-        verify(statement, org.mockito.Mockito.atLeastOnce())
-                .execute(org.mockito.ArgumentMatchers.contains("CREATE TABLE"));
+        new OutboxSchemaManager(mocks.dataSource()).apply("outbox_events", OutboxChannelProperties.SchemaMode.CREATE);
+        verify(statement, atLeastOnce()).execute(contains("CREATE TABLE"));
     }
 
     @Test
@@ -77,20 +59,13 @@ class OutboxSchemaManagerTest {
 
     @Test
     void createWrapsStatementFailure() throws Exception {
-        DataSource ds = mock(DataSource.class);
-        Connection connection = mock(Connection.class);
-        DatabaseMetaData meta = mock(DatabaseMetaData.class);
-        ResultSet rs = mock(ResultSet.class);
+        SchemaMocks mocks = schemaMocks(false);
         Statement statement = mock(Statement.class);
-        when(ds.getConnection()).thenReturn(connection);
-        when(connection.getMetaData()).thenReturn(meta);
-        when(meta.getTables(any(), any(), anyString(), any())).thenReturn(rs);
-        when(rs.next()).thenReturn(false);
-        when(connection.createStatement()).thenReturn(statement);
+        when(mocks.connection().createStatement()).thenReturn(statement);
         when(statement.execute(anyString())).thenThrow(new SQLException("boom"));
 
-        assertThatThrownBy(() ->
-                        new OutboxSchemaManager(ds).apply("outbox_events", OutboxChannelProperties.SchemaMode.CREATE))
+        assertThatThrownBy(() -> new OutboxSchemaManager(mocks.dataSource())
+                        .apply("outbox_events", OutboxChannelProperties.SchemaMode.CREATE))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Failed to create outbox schema")
                 .hasCauseInstanceOf(SQLException.class);
@@ -109,14 +84,41 @@ class OutboxSchemaManagerTest {
     }
 
     private static DataSource existingTable() throws Exception {
+        return schemaMocks(true).dataSource();
+    }
+
+    private static SchemaMocks schemaMocks(boolean tableExists) throws Exception {
         DataSource ds = mock(DataSource.class);
         Connection connection = mock(Connection.class);
         DatabaseMetaData meta = mock(DatabaseMetaData.class);
-        ResultSet rs = mock(ResultSet.class);
+        ResultSet rs = resultSet(tableExists);
         when(ds.getConnection()).thenReturn(connection);
         when(connection.getMetaData()).thenReturn(meta);
         when(meta.getTables(any(), any(), anyString(), any())).thenReturn(rs);
-        when(rs.next()).thenReturn(true);
-        return ds;
+        return new SchemaMocks(ds, connection);
     }
+
+    private static ResultSet resultSet(boolean tableExists) {
+        return (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(), new Class<?>[] {ResultSet.class}, (proxy, method, args) -> {
+                    return switch (method.getName()) {
+                        case "next" -> tableExists;
+                        case "close" -> null;
+                        case "isClosed" -> false;
+                        default -> defaultValue(method.getReturnType());
+                    };
+                });
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (type == boolean.class) {
+            return false;
+        }
+        if (type.isPrimitive() && type != void.class) {
+            return 0;
+        }
+        return null;
+    }
+
+    private record SchemaMocks(DataSource dataSource, Connection connection) {}
 }

@@ -128,29 +128,46 @@ public final class SimpleOutboxJson implements OutboxJson {
             if (c == '"') {
                 return readString();
             }
-            if (c == 'n' && json.startsWith("null", i)) {
-                i += 4;
+            if (consumeLiteral("null")) {
                 return null;
             }
-            if (c == 't' && json.startsWith("true", i)) {
-                i += 4;
-                return "true";
-            }
-            if (c == 'f' && json.startsWith("false", i)) {
-                i += 5;
-                return "false";
+            String keyword = readKeyword();
+            if (keyword != null) {
+                return keyword;
             }
             if (c == '-' || Character.isDigit(c)) {
-                int start = i;
-                if (c == '-') {
-                    i++;
-                }
-                while (i < json.length() && (Character.isDigit(json.charAt(i)) || json.charAt(i) == '.')) {
-                    i++;
-                }
-                return json.substring(start, i);
+                return readNumber();
             }
             throw new IllegalArgumentException("Unsupported JSON value at index " + i);
+        }
+
+        private String readKeyword() {
+            if (consumeLiteral("true")) {
+                return "true";
+            }
+            if (consumeLiteral("false")) {
+                return "false";
+            }
+            return null;
+        }
+
+        private boolean consumeLiteral(String literal) {
+            if (!json.startsWith(literal, i)) {
+                return false;
+            }
+            i += literal.length();
+            return true;
+        }
+
+        private String readNumber() {
+            int start = i;
+            if (json.charAt(i) == '-') {
+                i++;
+            }
+            while (i < json.length() && (Character.isDigit(json.charAt(i)) || json.charAt(i) == '.')) {
+                i++;
+            }
+            return json.substring(start, i);
         }
 
         private String readString() {
@@ -161,25 +178,24 @@ public final class SimpleOutboxJson implements OutboxJson {
                 if (c == '"') {
                     return sb.toString();
                 }
-                if (c == '\\') {
-                    if (eof()) {
-                        throw new IllegalArgumentException("Unterminated escape");
-                    }
-                    char escaped = next();
-                    sb.append(
-                            switch (escaped) {
-                                case '"' -> '"';
-                                case '\\' -> '\\';
-                                case 'n' -> '\n';
-                                case 'r' -> '\r';
-                                case 't' -> '\t';
-                                default -> escaped;
-                            });
-                } else {
-                    sb.append(c);
-                }
+                sb.append(c == '\\' ? readEscaped() : c);
             }
             throw new IllegalArgumentException("Unterminated JSON string");
+        }
+
+        private char readEscaped() {
+            if (eof()) {
+                throw new IllegalArgumentException("Unterminated escape");
+            }
+            char escaped = next();
+            return switch (escaped) {
+                case '"' -> '"';
+                case '\\' -> '\\';
+                case 'n' -> '\n';
+                case 'r' -> '\r';
+                case 't' -> '\t';
+                default -> escaped;
+            };
         }
 
         private char peek() {

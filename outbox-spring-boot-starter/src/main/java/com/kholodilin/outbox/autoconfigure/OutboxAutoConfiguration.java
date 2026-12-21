@@ -141,6 +141,14 @@ public class OutboxAutoConfiguration {
 
     private static Map<String, OutboxSink> resolveSinks(ApplicationContext context) {
         Map<String, OutboxSink> sinks = new LinkedHashMap<>();
+        registerAnnotatedSinks(context, sinks);
+        if (sinks.isEmpty()) {
+            registerDefaultSink(context, sinks);
+        }
+        return sinks;
+    }
+
+    private static void registerAnnotatedSinks(ApplicationContext context, Map<String, OutboxSink> sinks) {
         Map<String, Object> annotated = context.getBeansWithAnnotation(OutboxChannelSink.class);
         for (Object bean : annotated.values()) {
             if (!(bean instanceof OutboxSink sink)) {
@@ -157,18 +165,18 @@ public class OutboxAutoConfiguration {
                 throw new IllegalStateException("Duplicate OutboxSink for channel: " + annotation.value());
             }
         }
-        if (sinks.isEmpty()) {
-            Map<String, OutboxSink> plain = context.getBeansOfType(OutboxSink.class);
-            if (plain.size() == 1) {
-                sinks.put(
-                        DefaultOutboxService.DEFAULT_CHANNEL,
-                        plain.values().iterator().next());
-            } else if (plain.size() > 1) {
-                throw new IllegalStateException(
-                        "Multiple OutboxSink beans found without @OutboxChannelSink; bind each explicitly.");
-            }
+    }
+
+    private static void registerDefaultSink(ApplicationContext context, Map<String, OutboxSink> sinks) {
+        Map<String, OutboxSink> plain = context.getBeansOfType(OutboxSink.class);
+        if (plain.size() == 1) {
+            sinks.put(
+                    DefaultOutboxService.DEFAULT_CHANNEL,
+                    plain.values().iterator().next());
+        } else if (plain.size() > 1) {
+            throw new IllegalStateException(
+                    "Multiple OutboxSink beans found without @OutboxChannelSink; bind each explicitly.");
         }
-        return sinks;
     }
 
     private static OutboxDispatchQueue createQueue(

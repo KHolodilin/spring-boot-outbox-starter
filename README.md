@@ -225,9 +225,10 @@ mvn verify -pl outbox-spring-boot-starter-boot3 -am -P boot3-latest
 ```
 
 The build enforces code format (Spotless / Palantir Java Format — run `mvn spotless:apply`
-to fix), environment constraints (Maven Enforcer), javadoc validity and a minimum of
-85% line coverage per library module (JaCoCo; the HTML report lands in
-`<module>/target/site/jacoco/index.html`).
+to fix), environment constraints (Maven Enforcer), javadoc validity, structural Checkstyle,
+PMD, CPD, and a minimum of 95% line coverage per library module (JaCoCo; the HTML report
+lands in `<module>/target/site/jacoco/index.html`). `mvn verify` runs Checkstyle, PMD and
+CPD on every module, including tests and the demo apps.
 
 ## Releasing
 
