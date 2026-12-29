@@ -197,6 +197,35 @@ class DefaultOutboxServiceTest {
     }
 
     @Test
+    void successfulOfferIncrementsEnqueueForChannelAndEventType() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OutboxStore store = mock(OutboxStore.class);
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(store.insert(any(OutboxInsert.class))).thenReturn(31L);
+        when(queue.offer(31L)).thenReturn(true);
+
+        DefaultOutboxChannel channel =
+                new DefaultOutboxChannel("orders", store, queue, null, props("orders", "outbox_events_orders"));
+        DefaultOutboxService service = new DefaultOutboxService(
+                new MapOutboxChannelRegistry(Map.of("orders", channel)),
+                new SimpleOutboxJson(),
+                new OutboxMetrics(registry));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        service.channel("orders")
+                .eventType("PAID")
+                .aggregateId("a")
+                .partitionKey("k")
+                .payload("{}")
+                .append();
+        TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
+
+        assertThat(enqueueCount(registry, "orders", "PAID")).isEqualTo(1.0);
+        assertThat(enqueueCount(registry, "default", "PAID")).isEqualTo(0.0);
+    }
+
+    @Test
     void appendRejectsBlankRequiredFields() {
         DefaultOutboxService service = serviceWithDefault();
         TransactionSynchronizationManager.initSynchronization();
