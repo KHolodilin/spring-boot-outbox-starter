@@ -232,7 +232,8 @@ CPD on every module, including tests and the demo apps.
 
 ### Mutation testing (optional)
 
-**Actions → Nightly PIT → Run workflow** uses GitHub's branch selector. Leave all
+**Actions → [PIT - 1. Run mutation tests](https://github.com/KHolodilin/spring-boot-outbox-starter/actions/workflows/nightly-pit.yml) → Run workflow**
+uses GitHub's branch selector. Leave all
 six library checkboxes selected (the default) or choose a subset. At least one
 module is required. The integer `threshold` (0–100, default 80) applies only to
 that run. `0` still requires a complete report for every selected module.
@@ -286,9 +287,9 @@ Each numbered candidate includes an English test issue draft, for example:
 
 1. Review the draft, source lines and related issues. IDs such as `PIT-01` are
    local to this report. Check for equivalent behavior across the two starters.
-2. Follow the report's **Create PIT issues** link or open that workflow under
-   **Actions → Run workflow**. Select **main** for publication, even if PIT ran
-   on a feature branch. Enter the Nightly PIT run ID (not its run number).
+2. Follow the report's link to **[PIT - 2. Create issues](https://github.com/KHolodilin/spring-boot-outbox-starter/actions/workflows/create-pit-issues.yml)**
+   and choose **Run workflow** on **main**, even if PIT ran on a feature branch.
+   Enter the run ID from **PIT - 1. Run mutation tests** (not its run number).
    For a re-run, copy `ID/attempt` from the latest report, e.g. `123456789/2`.
    A bare ID means attempt 1; stale attempts are rejected.
 3. Enter just the reviewed IDs, for example `PIT-01, PIT-03`. Spaces around IDs

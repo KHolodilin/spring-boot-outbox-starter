@@ -1,4 +1,4 @@
-"""Publish an explicit selection from one completed Nightly PIT attempt. Never run PIT."""
+"""Publish an explicit selection from one completed PIT attempt. Never run PIT."""
 
 from collections import Counter
 import hashlib
@@ -139,7 +139,7 @@ def verified_report(api, run_id, attempt):
             and run["path"] == ".github/workflows/nightly-pit.yml"
             and run["event"] in ("workflow_dispatch", "schedule") and run["status"] == "completed"
             and run["conclusion"] in ("success", "failure") and re.fullmatch("[0-9a-f]{40}", run["head_sha"]),
-            "Expected a completed Nightly PIT run; for re-runs specify the latest ID/attempt")
+            "Expected a completed run of 'PIT - 1. Run mutation tests'; for re-runs specify the latest ID/attempt")
     report, markdown = read_archive(api, run, attempt)
     expected = dict(version=1, repository=REPOSITORY, sha=run["head_sha"], branch=run["head_branch"],
                     event=run["event"], run_id=str(run_id), attempt=str(attempt))
@@ -148,6 +148,9 @@ def verified_report(api, run_id, attempt):
             and all(report[k] == v for k, v in expected.items()), "Report does not match this run")
     modules = validate_contents(report)
     below, text = render(report)
+    if markdown != text + "\n":
+        # Reports saved before the workflow rename differ only in the link label.
+        _, text = render(report, issues_workflow="Create PIT issues")
     require(markdown == text + "\n", "Saved summary does not match the structured report")
 
     # The report is uploaded before the gate. Only that step may have failed.

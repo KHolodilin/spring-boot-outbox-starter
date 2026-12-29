@@ -1,4 +1,4 @@
-name: Nightly PIT
+name: PIT - 1. Run mutation tests
 
 on:
   schedule:

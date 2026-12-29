@@ -250,7 +250,7 @@ def heading(report):
             f"Run ID `{report['run_id']}` · attempt `{report['attempt']}`", ""]
 
 
-def render(report):
+def render(report, *, issues_workflow="PIT - 2. Create issues"):
     total = Counter()
     seconds = tests = 0
     rows = []
@@ -270,7 +270,7 @@ def render(report):
         "TIMED_OUT counts detected mutants, not job timeouts.", "",
         "## Candidates for manual review", ""]
     if report["event"] != "local":
-        lines += [f"[Create PIT issues](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
+        lines += [f"[{issues_workflow}](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
                   f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
     for finding in report["findings"]:
         title, labels, body = draft(report, finding)
