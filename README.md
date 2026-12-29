@@ -1,13 +1,13 @@
 # Spring Boot Outbox Starter
 
-[![codecov](https://codecov.io/gh/KHolodilin/spring-boot-outbox-starter/branch/main/graph/badge.svg)](https://codecov.io/gh/KHolodilin/spring-boot-outbox-starter) [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/) [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen.svg)](https://spring.io/projects/spring-boot) [![Spring Boot 3](https://img.shields.io/badge/Spring%20Boot-3.2%2B-brightgreen.svg)](https://spring.io/projects/spring-boot) [![Maven Central](https://img.shields.io/maven-central/v/com.kholodilin/spring-boot-outbox-starter.svg?label=boot4)](https://central.sonatype.com/artifact/com.kholodilin/spring-boot-outbox-starter) [![Scarf: Users boot4](https://img.shields.io/static/v1?label=Scarf%3A%20Users%20boot4&message=25%2Fmonth&style=flat&color=0572F1&labelColor=374151)](https://scarf.sh) [![Maven Central Boot 3](https://img.shields.io/maven-central/v/com.kholodilin/spring-boot-outbox-starter-boot3.svg?label=boot3)](https://central.sonatype.com/artifact/com.kholodilin/spring-boot-outbox-starter-boot3) [![Scarf: Users boot3](https://img.shields.io/static/v1?label=Scarf%3A%20Users%20boot3&message=14%2Fmonth&style=flat&color=0572F1&labelColor=374151)](https://scarf.sh)
+[![codecov](https://codecov.io/gh/KHolodilin/spring-boot-outbox-starter/branch/main/graph/badge.svg)](https://codecov.io/gh/KHolodilin/spring-boot-outbox-starter) [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/) [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-brightgreen.svg)](https://spring.io/projects/spring-boot) [![Spring Boot 3](https://img.shields.io/badge/Spring%20Boot-3.2%2B-brightgreen.svg)](https://spring.io/projects/spring-boot) [![Maven Central](https://img.shields.io/maven-central/v/com.kholodilin/spring-boot-outbox-starter.svg?label=boot4)](https://central.sonatype.com/artifact/com.kholodilin/spring-boot-outbox-starter) [![Scarf: Users boot4](https://img.shields.io/static/v1?label=Scarf%3A%20Users%20boot4&message=25%2Fmonth&style=flat&color=0572F1&labelColor=374151)](https://scarf.sh) [![Maven Central Boot 3](https://img.shields.io/maven-central/v/com.kholodilin/spring-boot-outbox-starter-boot3.svg?label=boot3)](https://central.sonatype.com/artifact/com.kholodilin/spring-boot-outbox-starter-boot3) [![Scarf: Users boot3](https://img.shields.io/static/v1?label=Scarf%3A%20Users%20boot3&message=14%2Fmonth&style=flat&color=0572F1&labelColor=374151)](https://scarf.sh)
 
 Transactional Outbox for Java 21 with **multi-channel** pipelines, PostgreSQL as source of truth, and memory or Redis wake-up queues. One SPI, two Spring Boot wrappers — pick **one** starter.
 
 | artifactId | Boot | JSON |
 |---|---|---|
 | `outbox-core`, `outbox-persistence-jdbc`, queues | — | no Jackson |
-| `spring-boot-outbox-starter` | 4.1.x | Jackson 3 |
+| `spring-boot-outbox-starter` | 4.2.x | Jackson 3 |
 | `spring-boot-outbox-starter-boot3` | 3.2.x (min) | Jackson 2 |
 
 ## Modules
@@ -52,13 +52,15 @@ If `outbox.channels` is empty, an implicit channel `default` (table `outbox_even
 
 ## Quick start
 
+See the [changelog](CHANGELOG.md) for changes in 0.2.6.
+
 **Spring Boot 4.x**
 
 ```xml
 <dependency>
   <groupId>com.kholodilin</groupId>
   <artifactId>spring-boot-outbox-starter</artifactId>
-  <version>0.2.4</version>
+  <version>0.2.6</version>
 </dependency>
 ```
 
@@ -68,7 +70,7 @@ If `outbox.channels` is empty, an implicit channel `default` (table `outbox_even
 <dependency>
   <groupId>com.kholodilin</groupId>
   <artifactId>spring-boot-outbox-starter-boot3</artifactId>
-  <version>0.2.4</version>
+  <version>0.2.6</version>
 </dependency>
 ```
 
@@ -217,8 +219,10 @@ Outbox does **not** include HTTP idempotency. Compose with [`spring-boot-idempot
 
 ## Build
 
+Use JDK 21, Maven 3.9+ and Docker for the Testcontainers integration tests.
+
 ```bash
-mvn clean verify     # integration tests require a running Docker daemon (Testcontainers)
+mvn clean verify
 # extra Boot 3 compatibility (CI also runs these):
 mvn verify -pl outbox-spring-boot-starter-boot3 -am -P boot3-34
 mvn verify -pl outbox-spring-boot-starter-boot3 -am -P boot3-latest
@@ -232,11 +236,15 @@ CPD on every module, including tests and the demo apps.
 
 ## Releasing
 
-Push a tag — CI publishes signed artifacts to Maven Central and creates a GitHub Release:
+Keep the `-SNAPSHOT` suffix in the repository POMs. Pushing a `v*` tag triggers the
+[release](.github/workflows/release.yml) and [GitHub Packages](.github/workflows/github-packages.yml)
+workflows. Both take the version from the tag and run `mvn clean install` before publishing.
+The release workflow signs the Maven Central artifacts and attaches the six library JARs
+to the GitHub Release. Demo apps are not published.
 
 ```bash
-git tag v0.2.4
-git push origin v0.2.4
+git tag -a v0.2.6 -m "Release v0.2.6"
+git push origin v0.2.6
 ```
 
 ## License
