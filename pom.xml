@@ -409,6 +409,8 @@
                                 <param>*IT$*</param>
                             </excludedTestClasses>
                             <threads>2</threads>
+                            <!-- Worker tests wait up to 3s for a latch and 3s for shutdown. -->
+                            <timeoutConstant>8000</timeoutConstant>
                             <failWhenNoMutations>true</failWhenNoMutations>
                             <timestampedReports>false</timestampedReports>
                             <!-- Compare PIT's discovery pass with Surefire, not mutant reruns. -->

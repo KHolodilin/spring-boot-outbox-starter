@@ -1,0 +1,280 @@
+"""Run one PIT job or check the complete six-library result (Python 3.10+)."""
+
+import argparse
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+
+MODULES = (
+    "outbox-core",
+    "outbox-queue-memory",
+    "outbox-persistence-jdbc",
+    "outbox-queue-redis",
+    "outbox-spring-boot-starter",
+    "outbox-spring-boot-starter-boot3",
+)
+DETECTED = {"KILLED": True, "SURVIVED": False, "NO_COVERAGE": False,
+            "TIMED_OUT": True, "NON_VIABLE": True, "EQUIVALENT": True}
+RESULTS = Path("pit-results")
+
+
+def threshold(event, ref, inputs):
+    if event == "schedule" and ref == "refs/heads/main":
+        return 80
+    if event != "workflow_dispatch" or not ref.startswith("refs/heads/"):
+        raise ValueError("Expected a manual branch run or a scheduled run on main")
+    value = str(inputs.get("threshold", 80))
+    if not re.fullmatch(r"[0-9]+", value) or int(value) > 100:
+        raise ValueError("threshold must be an integer from 0 through 100")
+    return int(value)
+
+
+@dataclass(frozen=True)
+class Run:
+    sha: str
+    run_id: str
+    attempt: str
+
+    def artifact(self, module):
+        return f"pit-{self.run_id}-{self.attempt}-{module}"
+
+
+def run_module(run, module, results):
+    """Keep logs and any PIT output even when Maven fails. Only stamp successful runs."""
+    dest = results / run.artifact(module)
+    dest.mkdir(parents=True)
+    reports = Path(module, "target/pit-reports")
+    started = time.monotonic()
+    mvn = ["mvn", "-B", "-ntp", "-pl", module, "-Djacoco.skip=true"]
+    with (dest / "build.log").open("w") as log:
+        # Failsafe 3.7 no longer reads -DskipTests. JDBC needs the compiled core test JAR.
+        subprocess.run(mvn + ["-am", "clean", "install", "-DskipTests", "-DskipITs"],
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    try:
+        with (dest / "pit.log").open("w") as log:
+            subprocess.run(mvn + ["-Ppitest", "-DfailIfNoTests=true", "test",
+                                  "org.pitest:pitest-maven:mutationCoverage"],
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+    finally:
+        if reports.is_dir():
+            shutil.copytree(reports, dest / "pit-reports")
+    xml = dest / "pit-reports/mutations.xml"
+    metadata = dict(asdict(run), module=module, seconds=round(time.monotonic() - started),
+                    digest=hashlib.sha256(xml.read_bytes()).hexdigest())
+    (dest / "run.json").write_text(json.dumps(metadata))
+
+
+def check_discovery(module, log):
+    """Compare local unit classes and per-class Surefire counts to PIT's coverage pass."""
+    test_root = Path(module, "src/test/java")
+    expected = {p.relative_to(test_root).with_suffix("").as_posix().replace("/", ".")
+                for p in test_root.rglob("*Test.java")}
+    surefire = {name: int(n) for n, name in re.findall(
+        r"Tests run: (\d+), Failures: 0, Errors: 0, Skipped: 0, .*? -- in (\S+)", log)}
+    pit = Counter(re.findall(r"Gathering coverage for test Description \[testClass=([^,]+),", log))
+    tests = sum(pit.values())
+    if (not tests or set(pit) != expected or dict(pit) != surefire
+            or f"All {tests} tests were executed as part of discovery." not in log
+            or "ReportOptions[mode=NORMAL," not in log):
+        raise ValueError(f"unit test discovery mismatch or dry run: Surefire={surefire}, PIT={dict(pit)}")
+    return tests
+
+
+def detected_count(counts):
+    return sum(counts[s] for s in counts if DETECTED[s])
+
+
+def check_statistics(log, counts):
+    # Match the final statistics and independent per-mutator status breakdown.
+    totals = re.findall(r"^>> Generated (\d+) mutations Killed (\d+) ", log, re.M)
+    statuses = Counter()
+    for line in re.findall(r"^> (?:[A-Z_]+ \d+ *)+$", log, re.M):
+        for status, n in re.findall(r"([A-Z_]+) (\d+)", line):
+            statuses[status] += int(n)
+    if (totals != [(str(counts.total()), str(detected_count(counts)))]
+            or counts != statuses or "[INFO] BUILD SUCCESS" not in log):
+        raise ValueError("XML does not match the completed PIT run and status totals")
+
+
+def parse_mutations(module, xml, log):
+    root = ET.fromstring(xml)
+    # PIT 1.31.1 XMLReportFactory passes shouldReportCoverage() to the XML
+    # listener's 'partial' parameter, even for a full run. Never edit the XML.
+    # Only allow that marker for the pinned producer with independent evidence.
+    partial = root.get("partial", "false")
+    if (root.tag != "mutations" or not len(root)
+            or partial not in ("true", "false")
+            or (partial == "true" and ("pitest:1.31.1:mutationCoverage" not in log
+                                       or "reportCoverage=true" not in log))):
+        raise ValueError("empty, partial or invalid mutations XML")
+    counts = Counter()
+    candidates = defaultdict(set)
+    seen = set()
+    for mutation in root:
+        status = mutation.get("status")
+        if (mutation.tag != "mutation" or status not in DETECTED
+                or mutation.get("detected") != str(DETECTED[status]).lower()):
+            raise ValueError(f"invalid or unfinished status/detected: {mutation.attrib}")
+        fields = [mutation.findtext(key) for key in (
+            "mutatedClass", "mutatedMethod", "methodDescription", "mutator",
+            "description", "sourceFile", "lineNumber", "indexes/index")]
+        if not all(fields):
+            raise ValueError("incomplete mutation")
+        cls, method, signature, mutator, description, filename, line, index = fields
+        source = Path(module, "src/main/java", cls.split("$")[0].replace(".", "/") + ".java")
+        if (not re.fullmatch(r"[\w.$]+", cls) or source.name != filename
+                or not source.is_file() or not 1 <= int(line) <= len(source.read_text().splitlines())):
+            raise ValueError(f"invalid source for {module}: {cls}:{line}")
+        identity = (cls, method, signature, mutator, index)
+        if identity in seen:
+            raise ValueError(f"duplicate mutation: {identity}")
+        seen.add(identity)
+        counts[status] += 1
+        if not DETECTED[status]:
+            candidates[cls, method + signature, mutator, description, status, source].add(int(line))
+    if counts["NO_COVERAGE"] == len(root):
+        raise ValueError("all mutations uncovered; check JUnit discovery and class selection")
+    check_statistics(log, counts)
+    return counts, candidates
+
+
+def read_module(run, module, folder):
+    metadata = json.loads((folder / "run.json").read_text())
+    xml = (folder / "pit-reports/mutations.xml").read_bytes()
+    digest = hashlib.sha256(xml).hexdigest()
+    if (not isinstance(metadata, dict) or metadata.get("module") != module
+            or any(metadata.get(k) != v for k, v in asdict(run).items())
+            or metadata.get("digest") != digest or type(metadata.get("seconds")) is not int
+            or metadata["seconds"] < 0):
+        raise ValueError("wrong module, SHA, run, attempt, duration or XML digest")
+    if not (folder / "pit-reports/index.html").stat().st_size:
+        raise ValueError("empty HTML report")
+    log = (folder / "pit.log").read_text()
+    tests = check_discovery(module, log)
+    counts, candidates = parse_mutations(module, xml, log)
+    return digest, tests, counts, candidates, metadata["seconds"]
+
+
+def row(name, tests, counts, seconds):
+    detected = detected_count(counts)
+    total = counts.total()
+    values = " | ".join(str(counts[s]) for s in DETECTED)
+    return (f"| {name} | {tests} | {detected}/{total} | {100 * detected / total:.2f}% "
+            f"| {values} | {seconds}s |")
+
+
+def summarize(run, results, event, branch, minimum, matrix):
+    lines = ["# PIT mutation testing", "",
+             f"{event} · branch `{branch}` · SHA `{run.sha}` · threshold **{minimum}%**", ""]
+    errors = []
+    if matrix != "success":
+        errors.append(f"Matrix result: {matrix}")
+    folders = {m: results / run.artifact(m) for m in MODULES}
+    expected = {p / "pit-reports/mutations.xml" for p in folders.values()}
+    if set(results.rglob("mutations.xml")) != expected:
+        errors.append("Expected exactly six reports from this attempt.")
+    digests = set()
+    total = Counter()
+    seconds = tests = 0
+    rows = []
+    findings = []
+    repo = os.environ.get("GITHUB_REPOSITORY", "KHolodilin/spring-boot-outbox-starter")
+    for module, folder in folders.items():
+        try:
+            digest, n, counts, candidates, duration = read_module(run, module, folder)
+            if digest in digests:
+                raise ValueError("duplicate mutations XML")
+            digests.add(digest)
+        except (OSError, ValueError, ET.ParseError) as exc:
+            errors.append(f"{module}: {exc}")
+            continue
+        rows.append(row(module, n, counts, duration))
+        total.update(counts)
+        seconds += duration
+        tests += n
+        if candidates:
+            findings.extend([f"### {module}", ""])
+        for (cls, method, mutator, description, status, source), numbers in sorted(candidates.items()):
+            url = f"https://github.com/{repo}/blob/{run.sha}/{source}"
+            links = ", ".join(f"[L{i}]({url}#L{i})" for i in sorted(numbers))
+            findings.append(f"- {status} `{cls}.{method}` · `{mutator.split('.')[-1]}` "
+                            f"({description}) · {links}")
+        findings.append("")
+    if errors:
+        lines += ["## Technical failure", "", *[f"- {e}" for e in errors], "",
+                  "Check the module artifacts and re-run **all jobs** together."]
+        return 2, "\n".join(lines)
+
+    detected = detected_count(total)
+    passed = 100 * detected >= minimum * total.total()
+    lines += ["**Passed**" if passed else "**Below threshold**", "",
+              "| Module | Tests | D/N | Score | " + " | ".join(DETECTED) + " | Duration |",
+              "|---|" + "---:|" * (len(DETECTED) + 4),
+              *rows, row("**Combined**", tests, total, seconds), "",
+              "Duration sums module build and test times, not parallel wall time. "
+              "TIMED_OUT counts detected mutants, not job timeouts.", "",
+              "## Candidates for manual review", "", *findings]
+    return int(not passed), "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("validate")
+    commands.add_parser("run").add_argument("module", choices=MODULES)
+    commands.add_parser("summary").add_argument("minimum", type=int, choices=range(101))
+    commands.add_parser("local").add_argument("minimum", nargs="?", default="80")
+    args = parser.parse_args()
+    env = os.environ
+    if args.command == "validate":
+        event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        minimum = threshold(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], event.get("inputs", {}))
+        with Path(env["GITHUB_OUTPUT"]).open("a") as out:
+            print(f"threshold={minimum}", f"modules={json.dumps(MODULES)}", sep="\n", file=out)
+        return 0
+    if args.command == "local":
+        minimum = threshold("workflow_dispatch", "refs/heads/local", {"threshold": args.minimum})
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        branch = subprocess.check_output(["git", "branch", "--show-current"], text=True).strip()
+        run = Run(sha, "local", "1")
+        results = Path(tempfile.mkdtemp(prefix="pit-"))
+        print(f"Reports: {results}", flush=True)
+        matrix = "success"
+        for module in MODULES:
+            print(f"Running {module}", flush=True)
+            try:
+                run_module(run, module, results)
+            except (subprocess.CalledProcessError, OSError) as exc:
+                print(exc, file=sys.stderr)
+                matrix = "failure"
+        status, text = summarize(run, results, "local", branch, minimum, matrix)
+    else:
+        run = Run(env["GITHUB_SHA"], env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"])
+        if args.command == "run":
+            run_module(run, args.module, RESULTS)
+            return 0
+        results = RESULTS
+        status, text = summarize(run, results, env["GITHUB_EVENT_NAME"], env["GITHUB_REF_NAME"],
+                                 args.minimum, env["MATRIX_RESULT"])
+    results.mkdir(exist_ok=True)
+    (results / "summary.md").write_text(text + "\n")
+    print(text)
+    return status
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"PIT: {error}")
