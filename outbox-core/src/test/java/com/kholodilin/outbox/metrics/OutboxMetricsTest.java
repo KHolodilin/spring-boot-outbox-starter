@@ -1,7 +1,9 @@
 package com.kholodilin.outbox.metrics;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +27,14 @@ class OutboxMetricsTest {
         assertThat(registry.find("outbox.enqueue").counter().count()).isEqualTo(1.0);
         assertThat(registry.find("outbox.recovery").counter().count()).isEqualTo(1.0);
         assertThat(registry.find("outbox.queue.size").gauge().value()).isEqualTo(3.0);
+
+        Timer publishTimer = registry.find("outbox.publish")
+                .tag("channel", "default")
+                .tag("eventType", "ORDER_CREATED")
+                .timer();
+        assertThat(publishTimer).isNotNull();
+        assertThat(publishTimer.count()).isEqualTo(1L);
+        assertThat(publishTimer.totalTime(TimeUnit.NANOSECONDS)).isEqualTo(1_000_000.0);
     }
 
     @Test
