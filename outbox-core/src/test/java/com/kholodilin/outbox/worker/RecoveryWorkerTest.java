@@ -49,53 +49,13 @@ class RecoveryWorkerTest {
         when(queue.offer(2L)).thenReturn(true);
 
         DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(true));
-        RecoveryWorker worker = new RecoveryWorker(channel, "inst", OutboxMetrics.noop());
+        RecoveryWorker worker = new RecoveryWorker(channel, "inst", null);
 
         assertThat(worker.recover()).isEqualTo(2);
         verify(store).clearLease(List.of(1L, 2L));
         verify(queue).offer(1L);
         verify(queue).offer(2L);
         verify(sink, never()).publish(anyList());
-    }
-
-    @Test
-    void providedMetricsCountSuccessfulOffers() {
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        when(store.claimRecoverableIds(anyInt(), anyString(), any())).thenReturn(List.of(1L, 2L));
-        when(store.findByIds(anyList())).thenReturn(List.of(record(1L, "A"), record(2L, "B")));
-        when(queue.offer(1L)).thenReturn(true);
-        when(queue.offer(2L)).thenReturn(true);
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, null, props(true));
-        RecoveryWorker worker = new RecoveryWorker(channel, "inst", new OutboxMetrics(registry));
-
-        assertThat(worker.recover()).isEqualTo(2);
-        assertThat(registry.find("outbox.recovery")
-                        .tag("eventType", "A")
-                        .counter()
-                        .count())
-                .isEqualTo(1.0);
-        assertThat(registry.find("outbox.recovery")
-                        .tag("eventType", "B")
-                        .counter()
-                        .count())
-                .isEqualTo(1.0);
-    }
-
-    @Test
-    void nullMetricsStillRecovers() {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        when(store.claimRecoverableIds(anyInt(), anyString(), any())).thenReturn(List.of(1L));
-        when(store.findByIds(anyList())).thenReturn(List.of(record(1L, "A")));
-        when(queue.offer(1L)).thenReturn(true);
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, null, props(true));
-        RecoveryWorker worker = new RecoveryWorker(channel, "inst", null);
-
-        assertThat(worker.recover()).isEqualTo(1);
     }
 
     @Test
@@ -113,6 +73,7 @@ class RecoveryWorkerTest {
 
     @Test
     void countsOnlySuccessfulOffers() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
         OutboxStore store = mock(OutboxStore.class);
         OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
         when(store.claimRecoverableIds(anyInt(), anyString(), any())).thenReturn(List.of(1L, 2L));
@@ -121,9 +82,16 @@ class RecoveryWorkerTest {
         when(queue.offer(2L)).thenReturn(false);
 
         DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, null, props(true));
-        RecoveryWorker worker = new RecoveryWorker(channel, "inst", OutboxMetrics.noop());
+        RecoveryWorker worker = new RecoveryWorker(channel, "inst", new OutboxMetrics(registry));
 
         assertThat(worker.recover()).isEqualTo(1);
+        assertThat(registry.find("outbox.recovery")
+                        .tag("eventType", "A")
+                        .counter()
+                        .count())
+                .isEqualTo(1.0);
+        assertThat(registry.find("outbox.recovery").tag("eventType", "B").counter())
+                .isNull();
     }
 
     @Test

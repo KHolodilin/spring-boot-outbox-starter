@@ -27,45 +27,24 @@ class PublisherWorkerTest {
 
     @Test
     void publishesAndMarksSent() throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
+        Fixture fixture = Fixture.single(1L, 0);
+        when(fixture.sink.publish(anyList())).thenReturn(new OutboxPublishResult.AllSucceeded());
 
-        OutboxRecord record =
-                new OutboxRecord("default", 1L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 0, Instant.now());
+        fixture.worker(null).processOnce();
 
-        when(queue.poll(any())).thenReturn(1L);
-        when(queue.drain(anyInt())).thenReturn(List.of());
-        when(store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(record));
-        when(sink.publish(anyList())).thenReturn(new OutboxPublishResult.AllSucceeded());
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        PublisherWorker worker = new PublisherWorker(channel, "inst-1", OutboxMetrics.noop());
-        worker.processOnce();
-
-        verify(store).markSent(eq(List.of(1L)), any(Instant.class));
-        verify(queue).acknowledge(List.of(1L));
+        verify(fixture.store).markSent(eq(List.of(1L)), any(Instant.class));
+        verify(fixture.queue).acknowledge(List.of(1L));
     }
 
     @Test
     void marksDeadAfterMaxRetries() throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
+        Fixture fixture = Fixture.single(7L, 4);
+        when(fixture.sink.publish(anyList()))
+                .thenReturn(new OutboxPublishResult.AllFailed(new RuntimeException("boom")));
 
-        OutboxRecord record =
-                new OutboxRecord("default", 7L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 4, Instant.now());
+        fixture.worker(OutboxMetrics.noop()).processOnce();
 
-        when(queue.poll(any())).thenReturn(7L);
-        when(queue.drain(anyInt())).thenReturn(List.of());
-        when(store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(record));
-        when(sink.publish(anyList())).thenReturn(new OutboxPublishResult.AllFailed(new RuntimeException("boom")));
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        PublisherWorker worker = new PublisherWorker(channel, "inst-1", OutboxMetrics.noop());
-        worker.processOnce();
-
-        verify(store).markFailed(7L, 5, OutboxStatus.DEAD);
+        verify(fixture.store).markFailed(7L, 5, OutboxStatus.DEAD);
     }
 
     @Test
@@ -84,52 +63,19 @@ class PublisherWorkerTest {
 
     @Test
     void sinkExceptionMarksFailed() throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
+        Fixture fixture = Fixture.single(3L, 0);
+        when(fixture.sink.publish(anyList())).thenThrow(new RuntimeException("sink down"));
 
-        OutboxRecord record =
-                new OutboxRecord("default", 3L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 0, Instant.now());
+        fixture.worker(OutboxMetrics.noop()).processOnce();
 
-        when(queue.poll(any())).thenReturn(3L);
-        when(queue.drain(anyInt())).thenReturn(List.of());
-        when(store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(record));
-        when(sink.publish(anyList())).thenThrow(new RuntimeException("sink down"));
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        PublisherWorker worker = new PublisherWorker(channel, "inst-1", OutboxMetrics.noop());
-        worker.processOnce();
-
-        verify(store).markFailed(3L, 1, OutboxStatus.FAILED);
-        verify(queue).acknowledge(List.of(3L));
-    }
-
-    @Test
-    void drainsBatchSizeMinusOne() throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
-        OutboxRecord first =
-                new OutboxRecord("default", 1L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 0, Instant.now());
-        OutboxRecord second =
-                new OutboxRecord("default", 2L, "ORDER_CREATED", "a2", "p2", "{}", Map.of(), null, 0, Instant.now());
-
-        when(queue.poll(any())).thenReturn(1L);
-        when(queue.drain(9)).thenReturn(List.of(2L));
-        when(store.claimByIds(eq(List.of(1L, 2L)), anyString(), any())).thenReturn(List.of(first, second));
-        when(sink.publish(anyList())).thenReturn(new OutboxPublishResult.AllSucceeded());
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        new PublisherWorker(channel, "inst-1", OutboxMetrics.noop()).processOnce();
-
-        verify(queue).drain(9);
-        verify(store).markSent(eq(List.of(1L, 2L)), any(Instant.class));
+        verify(fixture.store).markFailed(3L, 1, OutboxStatus.FAILED);
+        verify(fixture.queue).acknowledge(List.of(3L));
     }
 
     @Test
     void providedMetricsRecordSuccessPath() throws Exception {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        publishBatch(new OutboxMetrics(registry), new OutboxPublishResult.AllSucceeded(), 50);
+        publishBatch(new OutboxMetrics(registry), new OutboxPublishResult.AllSucceeded());
 
         assertThat(counter(registry, "outbox.dequeue")).isEqualTo(2.0);
         assertThat(registry.find("outbox.publish")
@@ -143,7 +89,7 @@ class PublisherWorkerTest {
     @Test
     void providedMetricsRecordFailurePath() throws Exception {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        publishBatch(new OutboxMetrics(registry), new OutboxPublishResult.AllFailed(new RuntimeException("boom")), 50);
+        publishBatch(new OutboxMetrics(registry), new OutboxPublishResult.AllFailed(new RuntimeException("boom")));
 
         assertThat(counter(registry, "outbox.dequeue")).isEqualTo(2.0);
         assertThat(registry.find("outbox.publish")
@@ -154,44 +100,17 @@ class PublisherWorkerTest {
         assertPublishDuration(registry);
     }
 
-    @Test
-    void nullMetricsStillPublishes() throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
-        OutboxRecord record =
-                new OutboxRecord("default", 1L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 0, Instant.now());
-
-        when(queue.poll(any())).thenReturn(1L);
-        when(queue.drain(anyInt())).thenReturn(List.of());
-        when(store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(record));
-        when(sink.publish(anyList())).thenReturn(new OutboxPublishResult.AllSucceeded());
-
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        new PublisherWorker(channel, "inst-1", null).processOnce();
-
-        verify(store).markSent(eq(List.of(1L)), any(Instant.class));
-    }
-
-    private static void publishBatch(OutboxMetrics metrics, OutboxPublishResult result, long sleepMs) throws Exception {
-        OutboxStore store = mock(OutboxStore.class);
-        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
-        OutboxSink sink = mock(OutboxSink.class);
-        OutboxRecord first =
-                new OutboxRecord("default", 1L, "ORDER_CREATED", "a1", "p1", "{}", Map.of(), null, 0, Instant.now());
-        OutboxRecord second =
-                new OutboxRecord("default", 2L, "ORDER_CREATED", "a2", "p2", "{}", Map.of(), null, 0, Instant.now());
-
-        when(queue.poll(any())).thenReturn(1L);
-        when(queue.drain(anyInt())).thenReturn(List.of(2L));
-        when(store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(first, second));
-        when(sink.publish(anyList())).thenAnswer(invocation -> {
-            Thread.sleep(sleepMs);
+    private static void publishBatch(OutboxMetrics metrics, OutboxPublishResult result) throws Exception {
+        Fixture fixture = Fixture.batch();
+        when(fixture.sink.publish(anyList())).thenAnswer(invocation -> {
+            Thread.sleep(50);
             return result;
         });
 
-        DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
-        new PublisherWorker(channel, "inst-1", metrics).processOnce();
+        fixture.worker(metrics).processOnce();
+
+        verify(fixture.queue).drain(9);
+        verify(fixture.store).claimByIds(eq(List.of(1L, 2L)), eq("inst-1"), any(Instant.class));
     }
 
     private static double counter(SimpleMeterRegistry registry, String name) {
@@ -229,5 +148,42 @@ class PublisherWorkerTest {
                 true,
                 Duration.ofSeconds(10),
                 500);
+    }
+
+    private record Fixture(OutboxStore store, OutboxDispatchQueue queue, OutboxSink sink) {
+
+        static Fixture single(long id, int retryCount) throws Exception {
+            Fixture fixture = mocks();
+            OutboxRecord record = record(id, "ORDER_CREATED", "a1", "p1", retryCount);
+            when(fixture.queue.poll(any())).thenReturn(id);
+            when(fixture.queue.drain(anyInt())).thenReturn(List.of());
+            when(fixture.store.claimByIds(anyList(), anyString(), any())).thenReturn(List.of(record));
+            return fixture;
+        }
+
+        static Fixture batch() throws Exception {
+            Fixture fixture = mocks();
+            when(fixture.queue.poll(any())).thenReturn(1L);
+            when(fixture.queue.drain(9)).thenReturn(List.of(2L));
+            when(fixture.store.claimByIds(eq(List.of(1L, 2L)), anyString(), any()))
+                    .thenReturn(List.of(
+                            record(1L, "ORDER_CREATED", "a1", "p1", 0), record(2L, "ORDER_CREATED", "a2", "p2", 0)));
+            return fixture;
+        }
+
+        PublisherWorker worker(OutboxMetrics metrics) {
+            DefaultOutboxChannel channel = new DefaultOutboxChannel("default", store, queue, sink, props(5));
+            return new PublisherWorker(channel, "inst-1", metrics);
+        }
+
+        private static Fixture mocks() {
+            return new Fixture(mock(OutboxStore.class), mock(OutboxDispatchQueue.class), mock(OutboxSink.class));
+        }
+
+        private static OutboxRecord record(
+                long id, String type, String aggregateId, String partitionKey, int retryCount) {
+            return new OutboxRecord(
+                    "default", id, type, aggregateId, partitionKey, "{}", Map.of(), null, retryCount, Instant.now());
+        }
     }
 }
