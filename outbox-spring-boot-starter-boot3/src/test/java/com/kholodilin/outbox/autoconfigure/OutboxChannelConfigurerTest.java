@@ -94,4 +94,40 @@ class OutboxChannelConfigurerTest {
         assertThat(resolved.schemaMode()).isEqualTo(OutboxChannelProperties.SchemaMode.NONE);
         assertThat(resolved.redisKeyPrefix()).isEqualTo("outbox:shared:");
     }
+
+    @Test
+    void channelSchemaModeOverridesDefaults() {
+        OutboxProperties properties = new OutboxProperties();
+        properties.getDefaults().getPersistence().getSchema().setMode("create");
+        OutboxProperties.Channel orders = new OutboxProperties.Channel();
+        orders.getPersistence().getSchema().setMode("none");
+        orders.getPersistence().setTableName("custom_outbox_orders");
+        properties.getChannels().put("orders", orders);
+
+        OutboxChannelProperties resolved =
+                OutboxChannelConfigurer.resolveChannels(properties).get("orders");
+        assertThat(resolved.schemaMode()).isEqualTo(OutboxChannelProperties.SchemaMode.NONE);
+        assertThat(resolved.tableName()).isEqualTo("custom_outbox_orders");
+    }
+
+    @Test
+    void nullChannelSchemaFallsBackToDefaults() {
+        OutboxProperties properties = new OutboxProperties();
+        properties.getDefaults().getPersistence().getSchema().setMode("create");
+        OutboxProperties.Channel orders = new OutboxProperties.Channel();
+        orders.getPersistence().setSchema(null);
+        properties.getChannels().put("orders", orders);
+
+        OutboxChannelProperties resolved =
+                OutboxChannelConfigurer.resolveChannels(properties).get("orders");
+        assertThat(resolved.schemaMode()).isEqualTo(OutboxChannelProperties.SchemaMode.CREATE);
+    }
+
+    @Test
+    void firstNonBlankReturnsNullWhenEveryCandidateIsBlank() throws Exception {
+        var method = OutboxChannelConfigurer.class.getDeclaredMethod("firstNonBlank", String[].class);
+        method.setAccessible(true);
+        assertThat(method.invoke(null, (Object) new String[] {null, "  ", ""})).isNull();
+        assertThat(method.invoke(null, (Object) new String[] {"", "kept"})).isEqualTo("kept");
+    }
 }
