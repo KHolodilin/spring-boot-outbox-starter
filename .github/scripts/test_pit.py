@@ -1,0 +1,204 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from pit import MODULES, Run, summarize, threshold
+
+
+class SettingsTest(unittest.TestCase):
+    def test_run_scoped_threshold(self):
+        def manual(inputs):
+            return threshold("workflow_dispatch", "refs/heads/feature", inputs)
+
+        for n in (0, 1, 75, 80, 99, 100):
+            self.assertEqual(manual({"threshold": str(n)}), n)
+        self.assertEqual(manual({"threshold": 0}), 0)
+        self.assertEqual(manual({}), 80)
+        self.assertEqual(threshold("schedule", "refs/heads/main", {"threshold": 0}), 80)
+        for value in (-1, 80.5, 101, "x", "", " 80", "1e2", None, False):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                manual({"threshold": value})
+
+    def test_reject_other_refs_and_events(self):
+        for event, ref in (("schedule", "refs/heads/other"), ("workflow_dispatch", "refs/tags/v1"),
+                           ("push", "refs/heads/main")):
+            with self.assertRaises(ValueError):
+                threshold(event, ref, {})
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(temp.name)
+        self.run_id = Run("a" * 40, "123", "2")
+        self.results = Path("reports")
+        self.folders = [self.results / self.run_id.artifact(m) for m in MODULES]
+        for i, module in enumerate(MODULES):
+            for kind, name in (("main", "Example"), ("test", "ExampleTest")):
+                path = Path(module, "src", kind, "java/org", name + ".java")
+                path.parent.mkdir(parents=True)
+                path.write_text(f"class {name} {{}}\n")
+            self.fixture(i, 35 if i == 0 else 9, 50 if i == 0 else 10)
+
+    def fixture(self, i, killed, total, *, uncovered=0, timeouts=0):
+        folder = self.folders[i]
+        (folder / "pit-reports").mkdir(parents=True, exist_ok=True)
+        (folder / "pit-reports/index.html").write_text("PIT")
+        survived = total - killed - uncovered - timeouts
+        counts = {"KILLED": killed, "SURVIVED": survived, "NO_COVERAGE": uncovered,
+                  "TIMED_OUT": timeouts}
+        entries = []
+        for status, n in counts.items():
+            detected = "true" if status in ("KILLED", "TIMED_OUT") else "false"
+            runs = 0 if status == "NO_COVERAGE" else 1
+            for _ in range(n):
+                entries.append(
+                    f'<mutation status="{status}" detected="{detected}" numberOfTestsRun="{runs}">'
+                    '<sourceFile>Example.java</sourceFile><mutatedClass>org.Example</mutatedClass>'
+                    '<mutatedMethod>call</mutatedMethod><methodDescription>()V</methodDescription>'
+                    '<lineNumber>1</lineNumber><mutator>org.Mutator</mutator>'
+                    f'<indexes><index>{10000*i+len(entries)}</index></indexes>'
+                    '<description>removed call</description></mutation>')
+        self.write_xml(i, '<mutations partial="true">' + "".join(entries) + "</mutations>")
+        (folder / "pit.log").write_text(
+            "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1 -- in org.ExampleTest\n"
+            "[INFO] --- pitest:1.31.1:mutationCoverage (default-cli)\n"
+            "ReportOptions[mode=NORMAL, historyInputLocation=null, reportCoverage=true]\n"
+            "Gathering coverage for test Description [testClass=org.ExampleTest, name=one]\n"
+            "All 1 tests were executed as part of discovery.\n"
+            f"> KILLED {killed} SURVIVED {survived} TIMED_OUT {timeouts} NON_VIABLE 0 \n"
+            f"> NO_COVERAGE {uncovered} EQUIVALENT 0 \n"
+            f">> Generated {total} mutations Killed {killed + timeouts} (PIT)\n"
+            "[INFO] BUILD SUCCESS\n")
+
+    def write_xml(self, i, text):
+        folder = self.folders[i]
+        (folder / "pit-reports/mutations.xml").write_text(text)
+        (folder / "run.json").write_text(json.dumps({
+            "sha": self.run_id.sha, "run_id": "123", "attempt": "2", "module": MODULES[i],
+            "seconds": 1, "digest": hashlib.sha256(text.encode()).hexdigest()}))
+
+    def summary(self, minimum=80, matrix="success"):
+        return summarize(self.run_id, self.results, "workflow_dispatch", "feature", minimum, matrix)
+
+    def technical(self, matrix="success"):
+        code, text = self.summary(0, matrix)
+        self.assertEqual(code, 2, text)
+        self.assertNotIn("Combined", text)
+        self.assertNotIn("Candidates", text)
+
+    def test_one_exact_weighted_gate_and_both_starters(self):
+        code, text = self.summary()
+        self.assertEqual(code, 0)
+        self.assertIn("80/100", text)
+        for module in MODULES:
+            self.assertIn(f"/blob/{self.run_id.sha}/{module}/src/main/java/org/Example.java#L1", text)
+        self.fixture(0, 34, 50)
+        code, text = self.summary()
+        self.assertEqual(code, 1)
+        self.assertIn("79/100", text)
+        self.assertIn("SURVIVED `org.Example.call()V`", text)
+        self.assertEqual(self.summary(0)[0], 0)
+        self.fixture(0, 754, 950)
+        code, text = self.summary()
+        self.assertEqual(code, 1)
+        self.assertIn("799/1000", text)
+
+    def test_english_candidate_titles_in_report(self):
+        self.fixture(0, 34, 50, uncovered=1)
+        xml = (self.folders[0] / "pit-reports/mutations.xml").read_text()
+        self.write_xml(0, xml.replace("removed call", "changed conditional boundary"))
+        _, text = self.summary()
+        prefix = "Transactional Outbox Pattern (Spring Boot Starter) - [Test]: "
+        titles = [line.strip("- `") for line in text.splitlines() if line.startswith("- `")]
+        # One group per module for survivors, plus the uncovered mutation in core.
+        self.assertEqual(len(titles), 7)
+        self.assertEqual(titles.count(prefix + "Check the boundary in Example.call()"), 2)
+        self.assertEqual(titles.count(prefix + "Cover Example.call()"), 5)
+
+    def test_suggested_labels_follow_each_title(self):
+        self.fixture(0, 34, 50, uncovered=1)
+        self.fixture(5, 8, 10, uncovered=1)
+        _, text = self.summary()
+        lines = text.splitlines()
+        labels = [lines[i + 1].strip() for i, line in enumerate(lines) if line.startswith("- `")]
+        common = "Suggested labels: `enhancement`, `java`"
+        # Core (two findings), memory, JDBC, Redis, then Boot 4 and Boot 3 (two).
+        self.assertEqual(labels, [common] * 5 + [common + ", `spring-boot`"] * 3)
+        self.assertEqual(text.count("Suggested labels:"), len(labels))
+
+    def test_custom_thresholds(self):
+        for killed in (30, 29):
+            self.fixture(0, killed, 50)
+            self.assertEqual(self.summary(75)[0], int(killed == 29))
+        for i in range(6):
+            self.fixture(i, 50 if not i else 10, 50 if not i else 10)
+        self.assertEqual(self.summary(100)[0], 0)
+        self.fixture(0, 49, 50)
+        self.assertEqual(self.summary(100)[0], 1)
+        self.fixture(0, 49, 50, timeouts=1)
+        self.assertEqual(self.summary(100)[0], 0)
+
+    def test_uncovered_in_denominator(self):
+        self.fixture(0, 34, 50, uncovered=16)
+        for i in range(1, 6):
+            self.fixture(i, 9, 10, uncovered=1)
+        code, text = self.summary()
+        self.assertEqual(code, 1)
+        self.assertIn("79/100", text)
+        self.assertIn("NO_COVERAGE `org.Example", text)
+        self.fixture(0, 0, 50, uncovered=50)
+        self.technical()
+
+    def test_missing_duplicate_or_extra_report(self):
+        extra = self.results / "outbox-demo-rest"
+        shutil.copytree(self.folders[1], extra)
+        self.technical()
+        shutil.rmtree(extra)
+        xml = self.folders[-1] / "pit-reports/mutations.xml"
+        xml.unlink()
+        self.technical()
+        self.write_xml(-1, (self.folders[-2] / "pit-reports/mutations.xml").read_text())
+        self.technical()
+
+    def test_failed_job_or_wrong_provenance(self):
+        for result in ("failure", "cancelled", "timed_out"):
+            self.technical(result)
+        path = self.folders[0] / "run.json"
+        data = json.loads(path.read_text())
+        for key in ("sha", "run_id", "attempt", "module", "digest"):
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**data, key: "other"}))
+                self.technical()
+
+    def test_invalid_or_incomplete_xml(self):
+        xml = (self.folders[0] / "pit-reports/mutations.xml").read_text()
+        for invalid in ("", "<mutations>", "<mutations/>", '<mutations partial="true"/>',
+                        xml.replace("true", "false", 2), xml.replace("org.Example", "org.Other"),
+                        xml.replace('numberOfTestsRun="1"', 'numberOfTestsRun="0"'),
+                        xml[:xml.rindex("<mutation ")] + "</mutations>"):
+            self.write_xml(0, invalid)
+            self.technical()
+        for status in ("RUN_ERROR", "MEMORY_ERROR", "STARTED", "NOT_STARTED", "BAD"):
+            self.write_xml(0, xml.replace("KILLED", status, 1))
+            self.technical()
+
+    def test_no_discovery_or_unsubstantiated_partial_flag(self):
+        path = self.folders[0] / "pit.log"
+        log = path.read_text()
+        for before, after in (("NORMAL", "DRY_RUN"), ("All 1 tests", "All 0 tests"),
+                              ("historyInputLocation=null", "historyInputLocation=cached"),
+                              ("testClass=org.ExampleTest", "testClass=org.OtherIT"),
+                              ("Tests run: 1", "Tests run: 2"), ("1.31.1", "unknown"),
+                              ("reportCoverage=true", "reportCoverage=false"),
+                              ("Generated 50", "Generated 51"), ("KILLED 35", "KILLED 34"),
+                              ("BUILD SUCCESS", "BUILD FAILURE")):
+            with self.subTest(before=before):
+                path.write_text(log.replace(before, after))
+                self.technical()

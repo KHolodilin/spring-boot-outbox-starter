@@ -230,6 +230,58 @@ PMD, CPD, and a minimum of 95% line coverage per library module (JaCoCo; the HTM
 lands in `<module>/target/site/jacoco/index.html`). `mvn verify` runs Checkstyle, PMD and
 CPD on every module, including tests and the demo apps.
 
+### Mutation testing (optional)
+
+**Actions → Nightly PIT → Run workflow** uses GitHub's branch selector. The integer
+`threshold` (0–100, default 80) applies only to that run. `0` still requires six valid
+reports. The schedule targets `main` at 03:17 Europe/Moscow every night with 80%.
+PIT is independent of PR checks, JaCoCo and releases. It does not create issues.
+
+From a clean checkout, with Java 21, Maven 3.9+ and Python 3.10+:
+
+```bash
+# One library, from the repository root
+module=outbox-persistence-jdbc
+mvn -B -ntp -pl "$module" -am clean install -DskipTests -DskipITs -Djacoco.skip=true
+mvn -B -ntp -Ppitest -pl "$module" -Djacoco.skip=true -DfailIfNoTests=true \
+  test org.pitest:pitest-maven:mutationCoverage
+
+# All six libraries, sequentially; prints the temporary report directory
+python3 .github/scripts/pit.py local       # 80%
+python3 .github/scripts/pit.py local 0     # report only; technical errors still fail
+python3 -B -m unittest discover -s .github/scripts
+```
+
+Preparation compiles the core test JAR needed by JDBC; Failsafe 3.7 requires
+`-DskipITs` separately. Only the second command mutates code, without `-am`.
+PIT runs `*Test` unit tests only, without Docker, the demos or Boot 3 compatibility
+profiles. Single-module reports are in `<module>/target/pit-reports/`.
+
+The Actions summary shows the event, branch, SHA, threshold, module timings and
+source links for `SURVIVED` and `NO_COVERAGE`. Download each module's XML, HTML
+and logs and the combined Markdown from the run's artifacts (14 days). The gate
+uses **total detected / total mutations**, including uncovered mutations in the
+denominator, without rounding. A timed-out mutant counts as detected; a failed
+or timed-out job invalidates the run. Re-run **all jobs** together after a
+technical failure; results from different attempts are never mixed.
+
+Each candidate includes a suggested English issue title and labels, for example:
+
+- `Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`\
+  Suggested labels: `enhancement`, `java`, `spring-boot`
+
+All test improvements suggest `enhancement` and `java`; only the two starter
+modules add `spring-boot`. These are offline suggestions, not GitHub API calls.
+Review the behavior, existing issues, size and difficulty manually. Group equivalent
+findings across the two starters before proposing a change. Nothing is posted automatically.
+
+PIT 1.31.1 writes `partial="true"` even on a full run: its XML factory passes
+the line coverage display flag to the listener. Reports are kept unmodified.
+For this version the checker verifies normal execution, the local test classes
+and counts against PIT discovery, successful completion and agreement between
+the XML and PIT's final totals and per-status counts. Recheck this behavior
+when upgrading PIT.
+
 ## Releasing
 
 Push a tag — CI publishes signed artifacts to Maven Central and creates a GitHub Release:
