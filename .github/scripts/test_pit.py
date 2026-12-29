@@ -232,9 +232,8 @@ class ReportTest(unittest.TestCase):
         _, text = self.summary()
         lines = text.splitlines()
         labels = [lines[i + 1].strip() for i, line in enumerate(lines) if line.startswith("- `")]
-        common = "Suggested labels: `enhancement`, `java`"
-        # Core (two findings), memory, JDBC, Redis, then Boot 4 and Boot 3 (two).
-        self.assertEqual(labels, [common] * 5 + [common + ", `spring-boot`"] * 3)
+        common = "Suggested labels: `enhancement`, `java`, `spring-boot`, `help wanted`, `up-for-grabs`"
+        self.assertEqual(labels, [common] * 8)
         self.assertEqual(text.count("Suggested labels:"), len(labels))
 
     def test_custom_thresholds(self):

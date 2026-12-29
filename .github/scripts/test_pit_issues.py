@@ -85,27 +85,36 @@ class FakeGitHub(GitHub):
 
 
 class PublishTest(unittest.TestCase):
+    expected_labels = ["enhancement", "java", "spring-boot", "help wanted", "up-for-grabs"]
+
     def reject(self, api, reference="123", selection="PIT-01"):
         with self.assertRaises(ValueError):
             publish(api, reference, selection, io.StringIO())
         self.assertEqual(api.posts, [])
 
-    def test_workflow_rename_preserves_saved_reports_and_source_checks(self):
+    def test_saved_reports_keep_source_checks_and_publish_with_current_labels(self):
         report = example()
         markdown = render(report)[1] + "\n"
         url = f"https://github.com/{REPOSITORY}/actions/workflows/create-pit-issues.yml"
         self.assertIn(f"[PIT - 2. Create issues]({url})", markdown)
-        previous = markdown.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
-        for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", markdown)):
-            with self.subTest(name=name):
+        common = "Suggested labels: `enhancement`, `java`"
+        starter = common + ", `spring-boot`"
+        current = starter + ", `help wanted`, `up-for-grabs`"
+        legacy = markdown.replace(current, common, 4).replace(current, starter)
+        previous = legacy.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
+        for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", legacy),
+                              ("PIT - 1. Run mutation tests", markdown)):
+            with self.subTest(name=name, legacy=summary != markdown):
                 api = FakeGitHub(report, summary)
                 api.run["name"] = name
-                publish(api, "123", "PIT-01", io.StringIO())
-                self.assertEqual(len(api.posts), 1)
+                publish(api, "123", "PIT-01, PIT-05, PIT-06", io.StringIO())
+                self.assertEqual([post["labels"] for post in api.posts], [self.expected_labels] * 3)
                 self.reject(FakeGitHub(report, summary.replace(url, url + ".other")))
+                self.reject(FakeGitHub(report, summary.replace(common, common + ", `github_actions`", 1)))
                 wrong_source = FakeGitHub(report, summary)
                 wrong_source.run.update(name=name, path=".github/workflows/ci.yml")
                 self.reject(wrong_source)
+        self.reject(FakeGitHub(report, markdown.replace(current, common, 1)))
 
     def test_trim_deduplicate_check_closed_and_open_issues_and_ignore_prs(self):
         report = example()
@@ -120,8 +129,8 @@ class PublishTest(unittest.TestCase):
         self.assertIn("[Test]: Check the boundary in Example.tick()", api.posts[0]["title"])
         self.assertIn("/outbox-persistence-jdbc/src/main/java/org/Example.java#L10", api.posts[0]["body"])
         self.assertIn("/actions/runs/123/attempts/1", api.posts[0]["body"])
-        self.assertEqual(api.posts[0]["labels"], ["enhancement", "java"])
-        self.assertEqual(api.posts[1]["labels"], ["enhancement", "java", "spring-boot"])
+        self.assertEqual(api.posts[0]["labels"], self.expected_labels)
+        self.assertEqual(api.posts[1]["labels"], self.expected_labels)
         self.assertEqual(output.getvalue().count("Created"), 2)
         self.assertEqual(output.getvalue().count("Existing"), 4)
         for number in (2, 1001, 1002):

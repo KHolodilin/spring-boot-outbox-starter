@@ -149,8 +149,10 @@ def verified_report(api, run_id, attempt):
     modules = validate_contents(report)
     below, text = render(report)
     if markdown != text + "\n":
-        # Reports saved before the workflow rename differ only in the link label.
-        _, text = render(report, issues_workflow="Create PIT issues")
+        # Both historical workflow names used the old module-specific labels.
+        _, text = render(report, legacy_labels=True)
+    if markdown != text + "\n":
+        _, text = render(report, issues_workflow="Create PIT issues", legacy_labels=True)
     require(markdown == text + "\n", "Saved summary does not match the structured report")
 
     # The report is uploaded before the gate. Only that step may have failed.

@@ -281,7 +281,7 @@ when upgrading PIT.
 Each numbered candidate includes an English test issue draft, for example:
 
 - `Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`\
-  Suggested labels: `enhancement`, `java`, `spring-boot`
+  Suggested labels: `enhancement`, `java`, `spring-boot`, `help wanted`, `up-for-grabs`
 
 #### Publish reviewed PIT findings
 
@@ -298,8 +298,11 @@ Each numbered candidate includes an English test issue draft, for example:
 
 Only this manual workflow can write issues. It checks the saved artifact, run,
 attempt, matrix and score without re-running PIT. A failure solely at the score
-gate is eligible. Drafts are rebuilt by trusted `main` code from validated data,
-with `enhancement` and `java`, plus `spring-boot` for the two starters.
+gate is eligible. Trusted `main` code rebuilds drafts from validated data.
+New issues for every module get `enhancement`, `java`, `spring-boot`, `help wanted`
+and `up-for-grabs`, even when an older report suggests fewer labels. Existing
+issues are not relabeled. Assess `size/S` and `good first issue` manually.
+
 The workflow links new and existing issues, including closed ones. It matches
 a hidden marker based on module, class, method signature, mutator, description
 and status, independent of line numbers, run and finding ID. Keep the marker

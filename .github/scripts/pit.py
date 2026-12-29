@@ -28,6 +28,7 @@ DETECTED = {"KILLED": True, "SURVIVED": False, "NO_COVERAGE": False,
             "TIMED_OUT": True, "NON_VIABLE": True, "EQUIVALENT": True}
 RESULTS = Path("pit-results")
 REPOSITORY = "KHolodilin/spring-boot-outbox-starter"
+ISSUE_LABELS = ("enhancement", "java", "spring-boot", "help wanted", "up-for-grabs")
 
 
 def selected_modules(event, inputs):
@@ -234,9 +235,6 @@ def finding_key(finding):
 
 def draft(report, finding):
     module, cls, method = finding["module"], finding["class"], finding["method"]
-    labels = ["enhancement", "java"]
-    if module in MODULES[-2:]:
-        labels.append("spring-boot")
     source = cls.split("$")[0].replace(".", "/") + ".java"
     base = f"https://github.com/{report['repository']}"
     url = f"{base}/blob/{report['sha']}/{module}/src/main/java/{source}"
@@ -251,7 +249,7 @@ def draft(report, finding):
     if report["event"] != "local":
         body += (f"\n\n[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
                  f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
-    return title, labels, body
+    return title, list(ISSUE_LABELS), body
 
 
 def heading(report):
@@ -261,7 +259,7 @@ def heading(report):
             f"Run ID `{report['run_id']}` · attempt `{report['attempt']}`", ""]
 
 
-def render(report, *, issues_workflow="PIT - 2. Create issues"):
+def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=False):
     total = Counter()
     seconds = tests = 0
     rows = []
@@ -285,6 +283,11 @@ def render(report, *, issues_workflow="PIT - 2. Create issues"):
                   f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
     for finding in report["findings"]:
         title, labels, body = draft(report, finding)
+        if legacy_labels:
+            # Only for exact comparison with saved summaries, never for issue creation.
+            labels = ["enhancement", "java"]
+            if finding["module"] in ("outbox-spring-boot-starter", "outbox-spring-boot-starter-boot3"):
+                labels.append("spring-boot")
         lines += [f"### {finding['id']} · {finding['module']}", "",
                   f"- `{title}`  ", "  Suggested labels: " + ", ".join(f"`{v}`" for v in labels),
                   "", body, ""]
