@@ -149,6 +149,9 @@ def verified_report(api, run_id, attempt):
     modules = validate_contents(report)
     below, text = render(report)
     if markdown != text + "\n":
+        # Reports with uncollapsed Branch/run_id/findings and no per-module commands.
+        _, text = render(report, legacy_fields=True)
+    if markdown != text + "\n":
         # Reports with copyable fields from before the [Test] template.
         _, text = render(report, legacy_body=True)
     if markdown != text + "\n":
