@@ -155,6 +155,48 @@ class DefaultOutboxServiceTest {
     }
 
     @Test
+    void afterCommitIncrementsEnqueueWhenOfferSucceeds() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OutboxStore store = mock(OutboxStore.class);
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(store.insert(any(OutboxInsert.class))).thenReturn(21L);
+        when(queue.offer(21L)).thenReturn(true);
+
+        DefaultOutboxChannel channel =
+                new DefaultOutboxChannel("default", store, queue, null, props("default", "outbox_events"));
+        DefaultOutboxService service = new DefaultOutboxService(
+                new MapOutboxChannelRegistry(Map.of("default", channel)),
+                new SimpleOutboxJson(),
+                new OutboxMetrics(registry));
+
+        appendAndCommit(service, "ORDER_CREATED");
+
+        verify(queue).offer(21L);
+        assertThat(enqueueCount(registry, "default", "ORDER_CREATED")).isEqualTo(1.0);
+    }
+
+    @Test
+    void afterCommitSkipsEnqueueWhenOfferFails() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OutboxStore store = mock(OutboxStore.class);
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(store.insert(any(OutboxInsert.class))).thenReturn(22L);
+        when(queue.offer(22L)).thenReturn(false);
+
+        DefaultOutboxChannel channel =
+                new DefaultOutboxChannel("default", store, queue, null, props("default", "outbox_events"));
+        DefaultOutboxService service = new DefaultOutboxService(
+                new MapOutboxChannelRegistry(Map.of("default", channel)),
+                new SimpleOutboxJson(),
+                new OutboxMetrics(registry));
+
+        appendAndCommit(service, "ORDER_CREATED");
+
+        verify(queue).offer(22L);
+        assertThat(enqueueCount(registry, "default", "ORDER_CREATED")).isEqualTo(0.0);
+    }
+
+    @Test
     void appendRejectsBlankRequiredFields() {
         DefaultOutboxService service = serviceWithDefault();
         TransactionSynchronizationManager.initSynchronization();
