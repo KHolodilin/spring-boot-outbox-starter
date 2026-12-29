@@ -28,6 +28,8 @@ DETECTED = {"KILLED": True, "SURVIVED": False, "NO_COVERAGE": False,
             "TIMED_OUT": True, "NON_VIABLE": True, "EQUIVALENT": True}
 RESULTS = Path("pit-results")
 REPOSITORY = "KHolodilin/spring-boot-outbox-starter"
+ISSUE_LABELS = ("enhancement", "java", "spring-boot", "help wanted", "up-for-grabs")
+STEP_SUMMARY_LIMIT = 1024 * 1024
 
 
 def selected_modules(event, inputs):
@@ -234,9 +236,6 @@ def finding_key(finding):
 
 def draft(report, finding):
     module, cls, method = finding["module"], finding["class"], finding["method"]
-    labels = ["enhancement", "java"]
-    if module in MODULES[-2:]:
-        labels.append("spring-boot")
     source = cls.split("$")[0].replace(".", "/") + ".java"
     base = f"https://github.com/{report['repository']}"
     url = f"{base}/blob/{report['sha']}/{module}/src/main/java/{source}"
@@ -251,7 +250,7 @@ def draft(report, finding):
     if report["event"] != "local":
         body += (f"\n\n[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
                  f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
-    return title, labels, body
+    return title, list(ISSUE_LABELS), body
 
 
 def heading(report):
@@ -261,7 +260,19 @@ def heading(report):
             f"Run ID `{report['run_id']}` · attempt `{report['attempt']}`", ""]
 
 
-def render(report, *, issues_workflow="PIT - 2. Create issues"):
+def publication_fields(repo, reference, finding_id, workflow_link):
+    lines = [f"{workflow_link} → **Run workflow**", ""]
+    for field, value in (("Branch", "main"), ("run_id", reference), ("findings", finding_id)):
+        lines += [f"**{field}**", "", "```text", value, "```", ""]
+    lines += ["<details>", "<summary>Windows cmd.exe — running this command starts issue creation immediately</summary>",
+              "", "```cmd",
+              f'gh workflow run "create-pit-issues.yml" -R "{repo}" --ref "main" '
+              f'-f "run_id={reference}" -f "findings={finding_id}"',
+              "```", "", "</details>", ""]
+    return lines
+
+
+def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=False):
     total = Counter()
     seconds = tests = 0
     rows = []
@@ -280,15 +291,40 @@ def render(report, *, issues_workflow="PIT - 2. Create issues"):
         "Duration sums module build and test times, not parallel wall time. "
         "TIMED_OUT counts detected mutants, not job timeouts.", "",
         "## Candidates for manual review", ""]
+    repo = report["repository"]
+    reference = f"{report['run_id']}/{report['attempt']}"
+    workflow_link = f"[{issues_workflow}](https://github.com/{repo}/actions/workflows/create-pit-issues.yml)"
+    # Historical summaries had module-specific labels and no per-finding controls.
+    show_fields = report["event"] != "local" and not legacy_labels
     if report["event"] != "local":
-        lines += [f"[{issues_workflow}](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
-                  f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
+        lines += [f"{workflow_link} on `main` with `{reference}` and the reviewed IDs only.", ""]
+    if show_fields and len(report["findings"]) > 1:
+        example = "PIT-01, PIT-03" if len(report["findings"]) >= 3 else "PIT-01, PIT-02"
+        lines += [f"For multiple findings from this attempt, use comma-separated IDs, e.g. `{example}` in **findings** "
+                  f"or replace the command's last argument with `\"findings={example}\"`.", ""]
     for finding in report["findings"]:
         title, labels, body = draft(report, finding)
+        if legacy_labels:
+            # Only for exact comparison with saved summaries, never for issue creation.
+            labels = ["enhancement", "java"]
+            if finding["module"] in ("outbox-spring-boot-starter", "outbox-spring-boot-starter-boot3"):
+                labels.append("spring-boot")
         lines += [f"### {finding['id']} · {finding['module']}", "",
                   f"- `{title}`  ", "  Suggested labels: " + ", ".join(f"`{v}`" for v in labels),
                   "", body, ""]
+        if show_fields:
+            lines += publication_fields(repo, reference, finding["id"], workflow_link)
     return int(not passed), "\n".join(lines)
+
+
+def step_summary(markdown):
+    """Keep complete candidates in the 1 MiB Actions preview; never trim the archive."""
+    data = markdown.encode()
+    if len(data) <= STEP_SUMMARY_LIMIT:
+        return markdown
+    notice = "\n\n**Preview shortened.** Download the `pit-summary` artifact for the full `summary.md`.\n"
+    end = data.rfind(b"\n### PIT-", 0, STEP_SUMMARY_LIMIT - len(notice.encode()))
+    return (data[:end].decode() if end >= 0 else "# PIT mutation testing") + notice
 
 
 def summarize(run, results, event, branch, minimum, matrix, modules=MODULES):
@@ -379,7 +415,10 @@ def main():
         status, text = summarize(run, results, env["GITHUB_EVENT_NAME"], env["GITHUB_REF_NAME"],
                                  args.minimum, env["MATRIX_RESULT"], modules)
     results.mkdir(exist_ok=True)
-    (results / "summary.md").write_text(text + "\n")
+    markdown = text + "\n"
+    (results / "summary.md").write_text(markdown)
+    if args.command == "summary" and env.get("GITHUB_STEP_SUMMARY"):
+        Path(env["GITHUB_STEP_SUMMARY"]).write_text(step_summary(markdown))
     print(text)
     return status
 

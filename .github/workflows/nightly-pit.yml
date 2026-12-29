@@ -119,7 +119,6 @@ jobs:
           status=0
           python3 .github/scripts/pit.py summary "$THRESHOLD" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
-          cat pit-results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

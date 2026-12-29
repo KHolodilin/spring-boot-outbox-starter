@@ -265,7 +265,9 @@ profiles. Single-module reports are in `<module>/target/pit-reports/`.
 The Actions summary shows the event, branch, SHA, run ID, attempt, threshold,
 selection (N/6), module timings and source links for `SURVIVED` and `NO_COVERAGE`.
 Download each module's XML, HTML and logs and the combined `summary.md` and
-`report.json` from the run's artifacts (14 days). The gate uses **total detected /
+`report.json` from the run's artifacts (14 days). If the Actions step summary
+exceeds 1 MiB, the preview stops between candidates. The `pit-summary-<ID>-<attempt>`
+artifact retains the full Markdown report. The gate uses **total detected /
 total mutations** across the selected modules only, including uncovered mutations
 in the denominator, without rounding. A timed-out mutant counts as detected.
 Missing or invalid reports and failed module jobs are technical failures: re-run
@@ -281,25 +283,34 @@ when upgrading PIT.
 Each numbered candidate includes an English test issue draft, for example:
 
 - `Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`\
-  Suggested labels: `enhancement`, `java`, `spring-boot`
+  Suggested labels: `enhancement`, `java`, `spring-boot`, `help wanted`, `up-for-grabs`
 
 #### Publish reviewed PIT findings
 
 1. Review the draft, source lines and related issues. IDs such as `PIT-01` are
    local to this report. Check for equivalent behavior across the two starters.
-2. Follow the report's link to **[PIT - 2. Create issues](https://github.com/KHolodilin/spring-boot-outbox-starter/actions/workflows/create-pit-issues.yml)**
-   and choose **Run workflow** on **main**, even if PIT ran on a feature branch.
-   Enter the run ID from **PIT - 1. Run mutation tests** (not its run number).
-   For a re-run, copy `ID/attempt` from the latest report, e.g. `123456789/2`.
-   A bare ID means attempt 1; stale attempts are rejected.
-3. Enter just the reviewed IDs, for example `PIT-01, PIT-03`. Spaces around IDs
+2. Each candidate in the Actions summary and archived Markdown links to
+   **[PIT - 2. Create issues](https://github.com/KHolodilin/spring-boot-outbox-starter/actions/workflows/create-pit-issues.yml)**.
+   Choose **Run workflow** on **main**, even if PIT ran on a feature branch.
+   Copy the separate `run_id` (`ID/attempt`, e.g. `123456789/2`) and `findings`
+   values from the candidate. A bare run ID means attempt 1; stale attempts are rejected.
+3. To select multiple reviewed findings from the same report, enter their IDs
+   together in `findings`, for example `PIT-01, PIT-03`. Spaces around IDs
    and repetitions are ignored. Empty, malformed or unknown IDs reject the whole
    selection before any write. There is no “all” option.
 
+Alternatively, expand **Windows cmd.exe** under a candidate and copy the one-line
+GitHub CLI command. **Running it starts issue creation immediately**, without
+opening the form. For multiple IDs, replace the last argument with
+`"findings=PIT-01, PIT-03"`. The same workflow checks apply.
+
 Only this manual workflow can write issues. It checks the saved artifact, run,
 attempt, matrix and score without re-running PIT. A failure solely at the score
-gate is eligible. Drafts are rebuilt by trusted `main` code from validated data,
-with `enhancement` and `java`, plus `spring-boot` for the two starters.
+gate is eligible. Trusted `main` code rebuilds drafts from validated data.
+New issues for every module get `enhancement`, `java`, `spring-boot`, `help wanted`
+and `up-for-grabs`, even when an older report suggests fewer labels. Existing
+issues are not relabeled. Assess `size/S` and `good first issue` manually.
+
 The workflow links new and existing issues, including closed ones. It matches
 a hidden marker based on module, class, method signature, mutator, description
 and status, independent of line numbers, run and finding ID. Keep the marker

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from pit import MODULES, RESULTS, Run, selected_modules, summarize, threshold
+from pit import MODULES, RESULTS, STEP_SUMMARY_LIMIT, Run, selected_modules, step_summary, summarize, threshold
 
 
 class SettingsTest(unittest.TestCase):
@@ -163,6 +163,47 @@ class ReportTest(unittest.TestCase):
             self.assertIn("PIT-01", text)
             self.assertTrue((RESULTS / "report.json").is_file())
 
+    def test_actions_preview_and_archive_have_copyable_fields_for_each_candidate(self):
+        self.download(MODULES[:3], self.folders[:3])
+        preview = Path("step-summary")
+        env = dict(os.environ, GITHUB_STEP_SUMMARY=str(preview), GITHUB_SHA=self.run_id.sha,
+                   GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY="owner/repo",
+                   GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF_NAME="feature",
+                   MODULES=json.dumps(MODULES[:3]), MATRIX_RESULT="success")
+        result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("pit.py"), "summary", "80"],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        archive = (RESULTS / "summary.md").read_text()
+        self.assertEqual(preview.read_text(), archive)
+        intro, *cards = archive.split("\n### ")
+        self.assertIn('"findings=PIT-01, PIT-03"', intro)
+        self.assertEqual(len(cards), 3)
+        for i, card in enumerate(cards, 1):
+            finding = f"PIT-{i:02d}"
+            self.assertIn("[PIT - 2. Create issues](https://github.com/owner/repo/actions/workflows/create-pit-issues.yml)", card)
+            for field, value in (("Branch", "main"), ("run_id", "123/2"), ("findings", finding)):
+                self.assertIn(f"**{field}**\n\n```text\n{value}\n```", card)
+            self.assertIn("starts issue creation immediately", card)
+            self.assertIn('```cmd\ngh workflow run "create-pit-issues.yml" -R "owner/repo" --ref "main" '
+                          f'-f "run_id=123/2" -f "findings={finding}"\n```', card)
+
+    def test_preview_size_counts_utf8_bytes_and_keeps_whole_cards(self):
+        header = "# PIT mutation testing\n"
+        first = "\n### PIT-01 · core\n" + "é" * (STEP_SUMMARY_LIMIT // 3)
+        second = first.replace("PIT-01", "PIT-02")
+        preview = step_summary(header + first + second)
+        self.assertLessEqual(len(preview.encode()), STEP_SUMMARY_LIMIT)
+        self.assertTrue(preview.startswith(header + first))
+        self.assertNotIn("PIT-02", preview)
+        self.assertIn("summary.md", preview)
+
+    def test_no_commands_for_local_or_technical_results(self):
+        _, local = summarize(self.run_id, self.results, "local", "main", 80, "success")
+        _, failure = self.summary(matrix="failure")
+        for text in (local, failure):
+            self.assertNotIn("gh workflow run", text)
+            self.assertNotIn("**findings**", text)
+
     def test_multiple_downloads_and_incomplete_matrix(self):
         for selected, available, expected in ((2, 1, 2), (2, 2, 0), (6, 6, 0)):
             with self.subTest(selected=selected, available=available):
@@ -232,9 +273,8 @@ class ReportTest(unittest.TestCase):
         _, text = self.summary()
         lines = text.splitlines()
         labels = [lines[i + 1].strip() for i, line in enumerate(lines) if line.startswith("- `")]
-        common = "Suggested labels: `enhancement`, `java`"
-        # Core (two findings), memory, JDBC, Redis, then Boot 4 and Boot 3 (two).
-        self.assertEqual(labels, [common] * 5 + [common + ", `spring-boot`"] * 3)
+        common = "Suggested labels: `enhancement`, `java`, `spring-boot`, `help wanted`, `up-for-grabs`"
+        self.assertEqual(labels, [common] * 8)
         self.assertEqual(text.count("Suggested labels:"), len(labels))
 
     def test_custom_thresholds(self):
