@@ -66,6 +66,17 @@ class Run:
         return f"pit-{self.run_id}-{self.attempt}-{module}"
 
 
+def download_inputs(run, modules):
+    # download-artifact@v8 adds artifact directories only for multiple matches.
+    # Select by the requested matrix, never by how many jobs happened to succeed.
+    if not modules or any(module not in MODULES for module in modules):
+        raise ValueError("Invalid PIT download selection")
+    if len(modules) == 1:
+        name = run.artifact(modules[0])
+        return {"name": name, "pattern": "", "path": str(RESULTS / name)}
+    return {"name": "", "pattern": run.artifact("*"), "path": str(RESULTS)}
+
+
 def run_module(run, module, results):
     """Keep logs and any PIT output even when Maven fails. Only stamp successful runs."""
     dest = results / run.artifact(module)
@@ -323,6 +334,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("validate")
+    commands.add_parser("download-inputs")
     commands.add_parser("run").add_argument("module", choices=MODULES)
     commands.add_parser("summary").add_argument("minimum", type=int, choices=range(101))
     commands.add_parser("local").add_argument("minimum", nargs="?", default="80")
@@ -357,9 +369,15 @@ def main():
         if args.command == "run":
             run_module(run, args.module, RESULTS)
             return 0
+        modules = json.loads(env["MODULES"])
+        if args.command == "download-inputs":
+            with Path(env["GITHUB_OUTPUT"]).open("a") as out:
+                for key, value in download_inputs(run, modules).items():
+                    print(f"{key}={value}", file=out)
+            return 0
         results = RESULTS
         status, text = summarize(run, results, env["GITHUB_EVENT_NAME"], env["GITHUB_REF_NAME"],
-                                 args.minimum, env["MATRIX_RESULT"], json.loads(env["MODULES"]))
+                                 args.minimum, env["MATRIX_RESULT"], modules)
     results.mkdir(exist_ok=True)
     (results / "summary.md").write_text(text + "\n")
     print(text)

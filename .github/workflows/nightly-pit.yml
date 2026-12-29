@@ -98,10 +98,16 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Select artifact names and destination for this attempt
+        id: download
+        env:
+          MODULES: ${{ needs.validate.outputs.modules }}
+        run: python3 .github/scripts/pit.py download-inputs
       - uses: actions/download-artifact@v8
         with:
-          pattern: pit-${{ github.run_id }}-${{ github.run_attempt }}-*
-          path: pit-results
+          name: ${{ steps.download.outputs.name }}
+          pattern: ${{ steps.download.outputs.pattern }}
+          path: ${{ steps.download.outputs.path }}
       - name: Check selected reports
         id: report
         if: always()
