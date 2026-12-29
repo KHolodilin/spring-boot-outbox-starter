@@ -90,6 +90,23 @@ class PublishTest(unittest.TestCase):
             publish(api, reference, selection, io.StringIO())
         self.assertEqual(api.posts, [])
 
+    def test_workflow_rename_preserves_saved_reports_and_source_checks(self):
+        report = example()
+        markdown = render(report)[1] + "\n"
+        url = f"https://github.com/{REPOSITORY}/actions/workflows/create-pit-issues.yml"
+        self.assertIn(f"[PIT - 2. Create issues]({url})", markdown)
+        previous = markdown.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
+        for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", markdown)):
+            with self.subTest(name=name):
+                api = FakeGitHub(report, summary)
+                api.run["name"] = name
+                publish(api, "123", "PIT-01", io.StringIO())
+                self.assertEqual(len(api.posts), 1)
+                self.reject(FakeGitHub(report, summary.replace(url, url + ".other")))
+                wrong_source = FakeGitHub(report, summary)
+                wrong_source.run.update(name=name, path=".github/workflows/ci.yml")
+                self.reject(wrong_source)
+
     def test_trim_deduplicate_check_closed_and_open_issues_and_ignore_prs(self):
         report = example()
         api = FakeGitHub(report)

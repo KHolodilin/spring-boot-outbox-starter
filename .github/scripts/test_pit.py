@@ -1,3 +1,4 @@
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from pit import MODULES, Run, selected_modules, summarize, threshold
+from pit import MODULES, RESULTS, Run, selected_modules, summarize, threshold
 
 
 class SettingsTest(unittest.TestCase):
@@ -123,6 +124,57 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("Combined", text)
         self.assertNotIn("Candidates", text)
         self.assertFalse((self.results / "report.json").exists())
+
+    def download(self, selected, available):
+        output = Path("download-inputs")
+        output.unlink(missing_ok=True)
+        env = dict(os.environ, GITHUB_OUTPUT=str(output), MODULES=json.dumps(selected),
+                   GITHUB_SHA=self.run_id.sha, GITHUB_RUN_ID=self.run_id.run_id,
+                   GITHUB_RUN_ATTEMPT=self.run_id.attempt)
+        subprocess.run([sys.executable, "-B", Path(__file__).with_name("pit.py"), "download-inputs"],
+                       env=env, check=True)
+        inputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if len(selected) == 1:
+            self.assertEqual(inputs["name"], self.run_id.artifact(selected[0]))
+            self.assertEqual(inputs["pattern"], "")
+        else:
+            self.assertEqual(inputs["name"], "")
+            self.assertEqual(inputs["pattern"], self.run_id.artifact("*"))
+        # v8 unpacks one matching ZIP directly into path, even when using a pattern.
+        matches = [folder for folder in available
+                   if fnmatchcase(folder.name, inputs["name"] or inputs["pattern"])]
+        for folder in matches:
+            archive = shutil.make_archive(folder.name, "zip", root_dir=folder)
+            dest = Path(inputs["path"])
+            shutil.unpack_archive(archive, dest if len(matches) == 1 else dest / folder.name)
+
+    def test_single_download_to_summary(self):
+        workflow = (Path(__file__).parents[1] / "workflows/nightly-pit.yml").read_text()
+        download_step = workflow.partition("uses: actions/download-artifact@")[2].partition("\n      - ")[0]
+        for key in ("name", "pattern", "path"):
+            self.assertIn(key + ": ${{ steps.download.outputs." + key + " }}", download_step)
+        self.fixture(0, 95, 119)
+        self.download(MODULES[:1], self.folders)
+        for minimum, expected in ((80, 1), (0, 0)):
+            code, text = summarize(self.run_id, RESULTS, "workflow_dispatch", "feature",
+                                   minimum, "success", MODULES[:1])
+            self.assertEqual(code, expected, text)
+            self.assertIn("95/119", text)
+            self.assertIn("PIT-01", text)
+            self.assertTrue((RESULTS / "report.json").is_file())
+
+    def test_multiple_downloads_and_incomplete_matrix(self):
+        for selected, available, expected in ((2, 1, 2), (2, 2, 0), (6, 6, 0)):
+            with self.subTest(selected=selected, available=available):
+                modules = MODULES[:selected]
+                self.download(modules, self.folders[:available])
+                code, text = summarize(self.run_id, RESULTS, "workflow_dispatch", "feature",
+                                       0, "success", modules)
+                self.assertEqual(code, expected, text)
+                if expected == 2:
+                    self.assertIn("Technical failure", text)
+                    self.assertFalse((RESULTS / "report.json").exists())
+                shutil.rmtree(RESULTS)
 
     def test_selected_reports_only(self):
         def subset(modules):
