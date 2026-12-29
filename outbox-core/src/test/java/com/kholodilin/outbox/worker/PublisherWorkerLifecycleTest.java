@@ -1,9 +1,12 @@
 package com.kholodilin.outbox.worker;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -81,6 +84,7 @@ class PublisherWorkerLifecycleTest {
             assertThat(firstPoll.await(3, TimeUnit.SECONDS)).isTrue();
             worker.start();
             assertThat(publisherThread.get().getName()).isEqualTo("outbox-publisher-default");
+            assertThat(publisherThread.get().isDaemon()).isTrue();
             worker.close();
         } finally {
             release.countDown();
@@ -116,6 +120,60 @@ class PublisherWorkerLifecycleTest {
         publisherThread.get().join(3000);
         assertThat(publisherThread.get().isAlive()).isFalse();
         assertThat(polls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void loopRestoresInterruptAfterPollInterrupt() throws Exception {
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(queue.poll(any())).thenThrow(new InterruptedException("stop"));
+        PublisherWorker worker = worker(queue);
+
+        Field runningField = PublisherWorker.class.getDeclaredField("running");
+        runningField.setAccessible(true);
+        ((AtomicBoolean) runningField.get(worker)).set(true);
+
+        Method loop = PublisherWorker.class.getDeclaredMethod("loop");
+        loop.setAccessible(true);
+        Thread.interrupted();
+        try {
+            loop.invoke(worker);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void closeClearsRunningSoStartCanResume() throws Exception {
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        AtomicReference<Thread> publisherThread = new AtomicReference<>();
+        CountDownLatch firstPoll = new CountDownLatch(1);
+        CountDownLatch resumed = new CountDownLatch(1);
+        when(queue.poll(any())).thenAnswer(invocation -> {
+            Thread current = Thread.currentThread();
+            if (publisherThread.compareAndSet(null, current)) {
+                firstPoll.countDown();
+            } else if (publisherThread.get() != current) {
+                resumed.countDown();
+            }
+            return null;
+        });
+
+        PublisherWorker worker = worker(queue);
+        try {
+            worker.start();
+            assertThat(firstPoll.await(3, TimeUnit.SECONDS)).isTrue();
+            Thread firstThread = publisherThread.get();
+            worker.close();
+            firstThread.join(3000);
+            // close() must clear running; otherwise the loop keeps polling after shutdownNow
+            // because this mock poll does not throw on interrupt.
+            assertThat(firstThread.isAlive()).isFalse();
+            worker.start();
+            assertThat(resumed.await(3, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.close();
+        }
     }
 
     @Test
