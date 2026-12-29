@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +12,22 @@ from pit import MODULES, Run, selected_modules, summarize, threshold
 
 
 class SettingsTest(unittest.TestCase):
+    def test_dispatch_matrix_output_and_schedule_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            event = Path(temp, "event.json")
+            inputs = {m: str(m == MODULES[1]).lower() for m in MODULES}
+            event.write_text(json.dumps({"inputs": dict(inputs, threshold="0")}))
+            for trigger, modules, minimum in (("workflow_dispatch", [MODULES[1]], "0"),
+                                               ("schedule", list(MODULES), "80")):
+                output = Path(temp, trigger)
+                env = dict(os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(output),
+                           GITHUB_EVENT_NAME=trigger, GITHUB_REF="refs/heads/main")
+                subprocess.run([sys.executable, "-B", Path(__file__).with_name("pit.py"), "validate"],
+                               env=env, check=True)
+                settings = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(settings["threshold"], minimum)
+                self.assertEqual(json.loads(settings["modules"]), modules)
+
     def test_checkboxes(self):
         event = "workflow_dispatch"
         none = dict.fromkeys(MODULES, "false")

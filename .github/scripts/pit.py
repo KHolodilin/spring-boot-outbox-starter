@@ -236,9 +236,10 @@ def draft(report, finding):
     body = (f"{action} in `{module}`. Verify that the test fails with the mutation and passes "
             "with the original implementation.\n\n"
             f"{finding['status']} `{cls}.{method}` · `{finding['mutator'].split('.')[-1]}` "
-            f"(`{finding['description']}`) · {links}\n\n"
-            f"[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
-            f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
+            f"(`{finding['description']}`) · {links}")
+    if report["event"] != "local":
+        body += (f"\n\n[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
+                 f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
     return title, labels, body
 
 
@@ -267,9 +268,10 @@ def render(report):
         *rows, row("**Combined**", tests, total, seconds), "",
         "Duration sums module build and test times, not parallel wall time. "
         "TIMED_OUT counts detected mutants, not job timeouts.", "",
-        "## Candidates for manual review", "",
-        f"[Create PIT issues](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
-        f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
+        "## Candidates for manual review", ""]
+    if report["event"] != "local":
+        lines += [f"[Create PIT issues](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
+                  f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
     for finding in report["findings"]:
         title, labels, body = draft(report, finding)
         lines += [f"### {finding['id']} · {finding['module']}", "",
