@@ -18,6 +18,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -146,6 +147,9 @@ class DefaultOutboxServiceTest {
 
         assertThat(id).isEqualTo(7L);
         verify(outboxJson, never()).toJson(any());
+        ArgumentCaptor<OutboxInsert> insert = ArgumentCaptor.forClass(OutboxInsert.class);
+        verify(store).insert(insert.capture());
+        assertThat(insert.getValue().headers()).containsEntry("h1", "v1");
         TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
         verify(queue).offer(7L);
     }
