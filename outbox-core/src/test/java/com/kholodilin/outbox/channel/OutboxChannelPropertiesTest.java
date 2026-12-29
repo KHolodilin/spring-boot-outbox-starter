@@ -2,14 +2,16 @@ package com.kholodilin.outbox.channel;
 
 import java.time.Duration;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class OutboxChannelPropertiesTest {
 
-    @Test
-    void exposesConfiguredValues() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void exposesConfiguredValues(boolean publisherEnabled) {
         OutboxChannelProperties props = new OutboxChannelProperties(
                 "orders",
                 "outbox_events_orders",
@@ -20,7 +22,7 @@ class OutboxChannelPropertiesTest {
                 Duration.ofMillis(40),
                 0.75,
                 "outbox:orders:",
-                true,
+                publisherEnabled,
                 Duration.ofSeconds(45),
                 8,
                 true,
@@ -36,7 +38,7 @@ class OutboxChannelPropertiesTest {
         assertThat(props.batchWait()).isEqualTo(Duration.ofMillis(40));
         assertThat(props.usageThreshold()).isEqualTo(0.75);
         assertThat(props.redisKeyPrefix()).isEqualTo("outbox:orders:");
-        assertThat(props.publisherEnabled()).isTrue();
+        assertThat(props.publisherEnabled()).isEqualTo(publisherEnabled);
         assertThat(props.leaseDuration()).isEqualTo(Duration.ofSeconds(45));
         assertThat(props.maxRetries()).isEqualTo(8);
         assertThat(props.recoveryEnabled()).isTrue();
