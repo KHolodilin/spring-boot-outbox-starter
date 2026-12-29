@@ -14,6 +14,8 @@ import com.kholodilin.outbox.model.OutboxInsert;
 import com.kholodilin.outbox.spi.OutboxDispatchQueue;
 import com.kholodilin.outbox.spi.OutboxJson;
 import com.kholodilin.outbox.spi.OutboxStore;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -30,6 +32,43 @@ class DefaultOutboxServiceTest {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.clear();
         }
+    }
+
+    @Test
+    void constructorFallsBackToNoopMetricsWhenMetricsIsNull() {
+        OutboxStore store = mock(OutboxStore.class);
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(store.insert(any(OutboxInsert.class))).thenReturn(11L);
+        when(queue.offer(11L)).thenReturn(true);
+
+        DefaultOutboxChannel channel =
+                new DefaultOutboxChannel("default", store, queue, null, props("default", "outbox_events"));
+        DefaultOutboxService service = new DefaultOutboxService(
+                new MapOutboxChannelRegistry(Map.of("default", channel)), new SimpleOutboxJson(), null);
+
+        appendAndCommit(service, "ORDER_CREATED");
+
+        verify(queue).offer(11L);
+    }
+
+    @Test
+    void constructorUsesProvidedMetrics() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OutboxStore store = mock(OutboxStore.class);
+        OutboxDispatchQueue queue = mock(OutboxDispatchQueue.class);
+        when(store.insert(any(OutboxInsert.class))).thenReturn(12L);
+        when(queue.offer(12L)).thenReturn(true);
+
+        DefaultOutboxChannel channel =
+                new DefaultOutboxChannel("default", store, queue, null, props("default", "outbox_events"));
+        DefaultOutboxService service = new DefaultOutboxService(
+                new MapOutboxChannelRegistry(Map.of("default", channel)),
+                new SimpleOutboxJson(),
+                new OutboxMetrics(registry));
+
+        appendAndCommit(service, "ORDER_CREATED");
+
+        assertThat(enqueueCount(registry, "default", "ORDER_CREATED")).isEqualTo(1.0);
     }
 
     @Test
@@ -177,6 +216,25 @@ class DefaultOutboxServiceTest {
                         .payload(new Object()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Failed to serialize outbox payload");
+    }
+
+    private static void appendAndCommit(DefaultOutboxService service, String eventType) {
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        service.eventType(eventType)
+                .aggregateId("1")
+                .partitionKey("k")
+                .payload("{}")
+                .append();
+        TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
+    }
+
+    private static double enqueueCount(SimpleMeterRegistry registry, String channel, String eventType) {
+        Counter counter = registry.find("outbox.enqueue")
+                .tag("channel", channel)
+                .tag("eventType", eventType)
+                .counter();
+        return counter == null ? 0.0 : counter.count();
     }
 
     private static DefaultOutboxService serviceWithDefault() {
