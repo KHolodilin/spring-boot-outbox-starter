@@ -10,6 +10,30 @@ on:
         description: Minimum combined mutation score (integer 0–100%)
         type: number
         default: 80
+      outbox-core:
+        description: outbox-core
+        type: boolean
+        default: true
+      outbox-queue-memory:
+        description: outbox-queue-memory
+        type: boolean
+        default: true
+      outbox-persistence-jdbc:
+        description: outbox-persistence-jdbc
+        type: boolean
+        default: true
+      outbox-queue-redis:
+        description: outbox-queue-redis
+        type: boolean
+        default: true
+      outbox-spring-boot-starter:
+        description: outbox-spring-boot-starter
+        type: boolean
+        default: true
+      outbox-spring-boot-starter-boot3:
+        description: outbox-spring-boot-starter-boot3
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -35,6 +59,7 @@ jobs:
         run: python3 -B -m unittest discover -s .github/scripts
 
   pit:
+    name: pit (${{ matrix.module }})
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -53,7 +78,9 @@ jobs:
           java-version: 21
           cache: maven
       - name: Build dependencies and mutate only this library
-        run: python3 .github/scripts/pit.py run "${{ matrix.module }}"
+        env:
+          MODULE: ${{ matrix.module }}
+        run: python3 .github/scripts/pit.py run "$MODULE"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -75,12 +102,13 @@ jobs:
         with:
           pattern: pit-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: pit-results
-      - name: Check all six reports
+      - name: Check selected reports
         id: report
         if: always()
         env:
           MATRIX_RESULT: ${{ needs.pit.result }}
           THRESHOLD: ${{ needs.validate.outputs.threshold }}
+          MODULES: ${{ needs.validate.outputs.modules }}
         run: |
           status=0
           python3 .github/scripts/pit.py summary "$THRESHOLD" || status=$?
@@ -90,7 +118,9 @@ jobs:
         if: always()
         with:
           name: pit-summary-${{ github.run_id }}-${{ github.run_attempt }}
-          path: pit-results/summary.md
+          path: |
+            pit-results/summary.md
+            pit-results/report.json
           retention-days: 14
           if-no-files-found: error
       - name: Enforce the combined score
