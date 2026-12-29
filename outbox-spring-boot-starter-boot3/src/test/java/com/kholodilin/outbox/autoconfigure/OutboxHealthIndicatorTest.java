@@ -32,6 +32,18 @@ class OutboxHealthIndicatorTest {
         assertThat(health.getDetails()).containsKey("channels");
     }
 
+    @Test
+    void pressureStatusWhenEqualToThreshold() {
+        OutboxHealthIndicator indicator = indicator(new StubQueue(80, 100));
+        Health health = indicator.health();
+        assertThat(health.getStatus().getCode()).isEqualTo("OUTBOX_PRESSURE");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> channels = (Map<String, Object>) health.getDetails().get("channels");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> details = (Map<String, Object>) channels.get("default");
+        assertThat(details).containsEntry("status", "HIGH_PRESSURE");
+    }
+
     private static OutboxHealthIndicator indicator(OutboxDispatchQueue queue) {
         return new OutboxHealthIndicator(new MapOutboxChannelRegistry(
                 Map.of("default", new DefaultOutboxChannel("default", null, queue, null, props(0.8)))));
