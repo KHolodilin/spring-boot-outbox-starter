@@ -339,3 +339,5 @@ git push origin v0.2.4
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
+See also [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and the [pull request template](.github/pull_request_template.md).
