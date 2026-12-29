@@ -86,8 +86,8 @@ def check_discovery(module, log):
     tests = sum(pit.values())
     if (not tests or set(pit) != expected or dict(pit) != surefire
             or f"All {tests} tests were executed as part of discovery." not in log
-            or "ReportOptions[mode=NORMAL," not in log):
-        raise ValueError(f"unit test discovery mismatch or dry run: Surefire={surefire}, PIT={dict(pit)}")
+            or "ReportOptions[mode=NORMAL," not in log or "historyInputLocation=null," not in log):
+        raise ValueError(f"unexpected mode, history or test discovery: Surefire={surefire}, PIT={dict(pit)}")
     return tests
 
 
@@ -123,8 +123,11 @@ def parse_mutations(module, xml, log):
     seen = set()
     for mutation in root:
         status = mutation.get("status")
+        runs = int(mutation.get("numberOfTestsRun", "-1"))
         if (mutation.tag != "mutation" or status not in DETECTED
-                or mutation.get("detected") != str(DETECTED[status]).lower()):
+                or mutation.get("detected") != str(DETECTED[status]).lower()
+                or runs < 0 or (status in ("KILLED", "SURVIVED") and not runs)
+                or (status == "NO_COVERAGE" and runs)):
             raise ValueError(f"invalid or unfinished status/detected: {mutation.attrib}")
         fields = [mutation.findtext(key) for key in (
             "mutatedClass", "mutatedMethod", "methodDescription", "mutator",
@@ -136,7 +139,7 @@ def parse_mutations(module, xml, log):
         if (not re.fullmatch(r"[\w.$]+", cls) or source.name != filename
                 or not source.is_file() or not 1 <= int(line) <= len(source.read_text().splitlines())):
             raise ValueError(f"invalid source for {module}: {cls}:{line}")
-        identity = (cls, method, signature, mutator, index)
+        identity = (cls, method, signature, mutator, int(index))
         if identity in seen:
             raise ValueError(f"duplicate mutation: {identity}")
         seen.add(identity)
@@ -239,7 +242,7 @@ def main():
     env = os.environ
     if args.command == "validate":
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-        minimum = threshold(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], event.get("inputs", {}))
+        minimum = threshold(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], event.get("inputs") or {})
         with Path(env["GITHUB_OUTPUT"]).open("a") as out:
             print(f"threshold={minimum}", f"modules={json.dumps(MODULES)}", sep="\n", file=out)
         return 0
@@ -277,4 +280,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
-        sys.exit(f"PIT: {error}")
+        print(f"PIT: {error}", file=sys.stderr)
+        sys.exit(2)
