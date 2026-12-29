@@ -300,8 +300,9 @@ dependencies, and the second runs PIT only for that module.
 2. Each candidate in the Actions summary and archived Markdown links to
    **[PIT - 2. Create issues](https://github.com/KHolodilin/spring-boot-outbox-starter/actions/workflows/create-pit-issues.yml)**.
    Choose **Run workflow** on **main**, even if PIT ran on a feature branch.
-   Copy the separate `run_id` (`ID/attempt`, e.g. `123456789/2`) and `findings`
-   values from the candidate. A bare run ID means attempt 1; stale attempts are rejected.
+   Expand **Branch**, **run_id** and **findings**, then copy the separate
+   `run_id` (`ID/attempt`, e.g. `123456789/2`) and `findings` values from the
+   candidate. A bare run ID means attempt 1; stale attempts are rejected.
 3. To select multiple reviewed findings from the same report, enter their IDs
    together in `findings`, for example `PIT-01, PIT-03`. Spaces around IDs
    and repetitions are ignored. Empty, malformed or unknown IDs reject the whole
@@ -311,6 +312,10 @@ Alternatively, expand **Windows cmd.exe** under a candidate and copy the one-lin
 GitHub CLI command. **Running it starts issue creation immediately**, without
 opening the form. For multiple IDs, replace the last argument with
 `"findings=PIT-01, PIT-03"`. The same workflow checks apply.
+
+The end of the report lists one Windows `cmd.exe` command per module with every
+finding ID from that module. The module name is printed under the command.
+**Running that command starts issue creation immediately** for the whole module.
 
 Only this manual workflow can write issues. It checks the saved artifact, run,
 attempt, matrix and score without re-running PIT. A failure solely at the score

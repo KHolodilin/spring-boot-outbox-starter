@@ -139,15 +139,21 @@ class PublishTest(unittest.TestCase):
         common = "Suggested labels: `enhancement`, `java`"
         current = common + ", `spring-boot`, `help wanted`, `up-for-grabs`"
         legacy = render(report, legacy_labels=True)[1] + "\n"
+        uncollapsed = render(report, legacy_fields=True)[1] + "\n"
         before_template = render(report, legacy_body=True)[1] + "\n"
         self.assertIn("gh workflow run", before_template)
         self.assertNotIn("Problem statement", before_template)
+        self.assertIn("**Branch**", uncollapsed)
+        self.assertNotIn("Create issues by module", uncollapsed)
+        self.assertIn("<summary>Branch</summary>", markdown)
+        self.assertIn("## Create issues by module", markdown)
         self.assertEqual(legacy.count(common + "\n"), 4)
         self.assertEqual(legacy.count(common + ", `spring-boot`\n"), 2)
         self.assertNotIn("gh workflow run", legacy)
         previous = legacy.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
         for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", legacy),
                               ("PIT - 1. Run mutation tests", before_template),
+                              ("PIT - 1. Run mutation tests", uncollapsed),
                               ("PIT - 1. Run mutation tests", markdown)):
             with self.subTest(name=name, legacy=summary != markdown):
                 api = FakeGitHub(report, summary)
