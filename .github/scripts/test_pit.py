@@ -110,6 +110,18 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("799/1000", text)
 
+    def test_english_candidate_titles_in_report(self):
+        self.fixture(0, 34, 50, uncovered=1)
+        xml = (self.folders[0] / "pit-reports/mutations.xml").read_text()
+        self.write_xml(0, xml.replace("removed call", "changed conditional boundary"))
+        _, text = self.summary()
+        prefix = "Transactional Outbox Pattern (Spring Boot Starter) - [Test]: "
+        titles = [line.strip("- `") for line in text.splitlines() if line.startswith("- `")]
+        # One group per module for survivors, plus the uncovered mutation in core.
+        self.assertEqual(len(titles), 7)
+        self.assertEqual(titles.count(prefix + "Check the boundary in Example.call()"), 2)
+        self.assertEqual(titles.count(prefix + "Cover Example.call()"), 5)
+
     def test_custom_thresholds(self):
         for killed in (30, 29):
             self.fixture(0, killed, 50)

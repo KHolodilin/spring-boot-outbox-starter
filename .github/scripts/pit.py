@@ -177,6 +177,28 @@ def row(name, tests, counts, seconds):
             f"| {values} | {seconds}s |")
 
 
+def candidate_title(cls, method, description):
+    # Describe what to check, not why the mutant survived. A title is not a diagnosis.
+    owner = re.sub(r"\$\d+$", "", cls.split(".")[-1]).replace("$", ".")
+    name = re.sub(r"^lambda\$(.+)\$\d+$", r"\1", method.split("(")[0])
+    target = f"{owner} constructor" if name == "<init>" else f"{owner}.{name}()"
+    if description.startswith("removed call to "):
+        call = description.rsplit("/", 1)[-1].replace("::", ".").replace("$", ".")
+        action = f"Verify the call to {call}() in {target}"
+    elif description == "changed conditional boundary":
+        action = f"Check the boundary in {target}"
+    elif description == "negated conditional":
+        action = f"Cover both branches in {target}"
+    elif "return" in description:
+        action = f"Verify the return value of {target}"
+    elif description.startswith("Replaced ") and " with " in description:
+        operation = description.removeprefix("Replaced ").split(" with ")[0]
+        action = f"Check {operation} in {target}"
+    else:
+        action = f"Cover {target}"
+    return f"Transactional Outbox Pattern (Spring Boot Starter) - [Test]: {action}"
+
+
 def summarize(run, results, event, branch, minimum, matrix):
     lines = ["# PIT mutation testing", "",
              f"{event} · branch `{branch}` · SHA `{run.sha}` · threshold **{minimum}%**", ""]
@@ -211,7 +233,8 @@ def summarize(run, results, event, branch, minimum, matrix):
         for (cls, method, mutator, description, status, source), numbers in sorted(candidates.items()):
             url = f"https://github.com/{repo}/blob/{run.sha}/{source}"
             links = ", ".join(f"[L{i}]({url}#L{i})" for i in sorted(numbers))
-            findings.append(f"- {status} `{cls}.{method}` · `{mutator.split('.')[-1]}` "
+            findings.append(f"- `{candidate_title(cls, method, description)}`  \n"
+                            f"  {status} `{cls}.{method}` · `{mutator.split('.')[-1]}` "
                             f"({description}) · {links}")
         findings.append("")
     if errors:
