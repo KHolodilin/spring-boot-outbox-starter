@@ -230,10 +230,15 @@ def summarize(run, results, event, branch, minimum, matrix):
         tests += n
         if candidates:
             findings.extend([f"### {module}", ""])
+        # Suggestions only: no GitHub API calls or estimates of size/difficulty.
+        labels = "`enhancement`, `java`"
+        if module in ("outbox-spring-boot-starter", "outbox-spring-boot-starter-boot3"):
+            labels += ", `spring-boot`"
         for (cls, method, mutator, description, status, source), numbers in sorted(candidates.items()):
             url = f"https://github.com/{repo}/blob/{run.sha}/{source}"
             links = ", ".join(f"[L{i}]({url}#L{i})" for i in sorted(numbers))
             findings.append(f"- `{candidate_title(cls, method, description)}`  \n"
+                            f"  Suggested labels: {labels}  \n"
                             f"  {status} `{cls}.{method}` · `{mutator.split('.')[-1]}` "
                             f"({description}) · {links}")
         findings.append("")

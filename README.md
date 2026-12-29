@@ -265,10 +265,15 @@ denominator, without rounding. A timed-out mutant counts as detected; a failed
 or timed-out job invalidates the run. Re-run **all jobs** together after a
 technical failure; results from different attempts are never mixed.
 
-Each candidate includes a suggested English issue title, for example:
-`Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`.
-Review the behavior and existing issues first. Group equivalent findings across
-the two starters before proposing a test change. Nothing is posted automatically.
+Each candidate includes a suggested English issue title and labels, for example:
+
+- `Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`\
+  Suggested labels: `enhancement`, `java`, `spring-boot`
+
+All test improvements suggest `enhancement` and `java`; only the two starter
+modules add `spring-boot`. These are offline suggestions, not GitHub API calls.
+Review the behavior, existing issues, size and difficulty manually. Group equivalent
+findings across the two starters before proposing a change. Nothing is posted automatically.
 
 PIT 1.31.1 writes `partial="true"` even on a full run: its XML factory passes
 the line coverage display flag to the listener. Reports are kept unmodified.

@@ -122,6 +122,17 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(titles.count(prefix + "Check the boundary in Example.call()"), 2)
         self.assertEqual(titles.count(prefix + "Cover Example.call()"), 5)
 
+    def test_suggested_labels_follow_each_title(self):
+        self.fixture(0, 34, 50, uncovered=1)
+        self.fixture(5, 8, 10, uncovered=1)
+        _, text = self.summary()
+        lines = text.splitlines()
+        labels = [lines[i + 1].strip() for i, line in enumerate(lines) if line.startswith("- `")]
+        common = "Suggested labels: `enhancement`, `java`"
+        # Core (two findings), memory, JDBC, Redis, then Boot 4 and Boot 3 (two).
+        self.assertEqual(labels, [common] * 5 + [common + ", `spring-boot`"] * 3)
+        self.assertEqual(text.count("Suggested labels:"), len(labels))
+
     def test_custom_thresholds(self):
         for killed in (30, 29):
             self.fixture(0, killed, 50)
