@@ -149,6 +149,9 @@ def verified_report(api, run_id, attempt):
     modules = validate_contents(report)
     below, text = render(report)
     if markdown != text + "\n":
+        # Reports with three separate collapsed fields and the module name under each command.
+        _, text = render(report, split_fields=True)
+    if markdown != text + "\n":
         # Reports with uncollapsed Branch/run_id/findings and no per-module commands.
         _, text = render(report, legacy_fields=True)
     if markdown != text + "\n":
