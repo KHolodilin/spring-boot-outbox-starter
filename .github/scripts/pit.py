@@ -1,4 +1,4 @@
-"""Run one PIT job or check the complete six-library result (Python 3.10+)."""
+"""Run one PIT job or check the selected libraries (Python 3.10+)."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -27,6 +27,22 @@ MODULES = (
 DETECTED = {"KILLED": True, "SURVIVED": False, "NO_COVERAGE": False,
             "TIMED_OUT": True, "NON_VIABLE": True, "EQUIVALENT": True}
 RESULTS = Path("pit-results")
+REPOSITORY = "KHolodilin/spring-boot-outbox-starter"
+
+
+def selected_modules(event, inputs):
+    if event == "schedule":
+        return MODULES
+    selected = []
+    for module in MODULES:
+        value = inputs.get(module, True)
+        if value is True or value == "true":
+            selected.append(module)
+        elif value is not False and value != "false":
+            raise ValueError(f"Expected a checkbox value for {module}")
+    if not selected:
+        raise ValueError("Select at least one PIT module")
+    return tuple(selected)
 
 
 def threshold(event, ref, inputs):
@@ -119,7 +135,7 @@ def parse_mutations(module, xml, log):
                                        or "reportCoverage=true" not in log))):
         raise ValueError("empty, partial or invalid mutations XML")
     counts = Counter()
-    candidates = defaultdict(set)
+    candidates = defaultdict(list)
     seen = set()
     for mutation in root:
         status = mutation.get("status")
@@ -145,7 +161,7 @@ def parse_mutations(module, xml, log):
         seen.add(identity)
         counts[status] += 1
         if not DETECTED[status]:
-            candidates[cls, method + signature, mutator, description, status, source].add(int(line))
+            candidates[cls, method + signature, mutator, description, status].append(int(line))
     if counts["NO_COVERAGE"] == len(root):
         raise ValueError("all mutations uncovered; check JUnit discovery and class selection")
     check_statistics(log, counts)
@@ -199,23 +215,87 @@ def candidate_title(cls, method, description):
     return f"Transactional Outbox Pattern (Spring Boot Starter) - [Test]: {action}"
 
 
-def summarize(run, results, event, branch, minimum, matrix):
-    lines = ["# PIT mutation testing", "",
-             f"{event} · branch `{branch}` · SHA `{run.sha}` · threshold **{minimum}%**", ""]
-    errors = []
-    if matrix != "success":
-        errors.append(f"Matrix result: {matrix}")
-    folders = {m: results / run.artifact(m) for m in MODULES}
-    expected = {p / "pit-reports/mutations.xml" for p in folders.values()}
-    if set(results.rglob("mutations.xml")) != expected:
-        errors.append("Expected exactly six reports from this attempt.")
-    digests = set()
+def finding_key(finding):
+    # A source line can move, and the same group can have a different ordinal next run.
+    identity = [finding[k] for k in ("module", "class", "method", "mutator", "description", "status")]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def draft(report, finding):
+    module, cls, method = finding["module"], finding["class"], finding["method"]
+    labels = ["enhancement", "java"]
+    if module in MODULES[-2:]:
+        labels.append("spring-boot")
+    source = cls.split("$")[0].replace(".", "/") + ".java"
+    base = f"https://github.com/{report['repository']}"
+    url = f"{base}/blob/{report['sha']}/{module}/src/main/java/{source}"
+    links = ", ".join(f"[L{i}]({url}#L{i})" for i in finding["lines"])
+    title = candidate_title(cls, method, finding["description"])
+    action = ("Add a unit test that exercises this path" if finding["status"] == "NO_COVERAGE"
+              else "Strengthen the assertions for this behavior")
+    body = (f"{action} in `{module}`. Verify that the test fails with the mutation and passes "
+            "with the original implementation.\n\n"
+            f"{finding['status']} `{cls}.{method}` · `{finding['mutator'].split('.')[-1]}` "
+            f"(`{finding['description']}`) · {links}")
+    if report["event"] != "local":
+        body += (f"\n\n[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
+                 f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
+    return title, labels, body
+
+
+def heading(report):
+    return ["# PIT mutation testing", "",
+            f"{report['event']} · branch `{report['branch']}` · SHA `{report['sha']}` · "
+            f"threshold **{report['threshold']}%** · modules **{len(report['modules'])}/{len(MODULES)}**",
+            f"Run ID `{report['run_id']}` · attempt `{report['attempt']}`", ""]
+
+
+def render(report):
     total = Counter()
     seconds = tests = 0
     rows = []
-    findings = []
-    repo = os.environ.get("GITHUB_REPOSITORY", "KHolodilin/spring-boot-outbox-starter")
+    for item in report["modules"]:
+        counts = Counter(item["counts"])
+        rows.append(row(item["module"], item["tests"], counts, item["seconds"]))
+        total.update(counts)
+        seconds += item["seconds"]
+        tests += item["tests"]
+    passed = 100 * detected_count(total) >= report["threshold"] * total.total()
+    lines = heading(report) + [
+        "**Passed**" if passed else "**Below threshold**", "",
+        "| Module | Tests | D/N | Score | " + " | ".join(DETECTED) + " | Duration |",
+        "|---|" + "---:|" * (len(DETECTED) + 4),
+        *rows, row("**Combined**", tests, total, seconds), "",
+        "Duration sums module build and test times, not parallel wall time. "
+        "TIMED_OUT counts detected mutants, not job timeouts.", "",
+        "## Candidates for manual review", ""]
+    if report["event"] != "local":
+        lines += [f"[Create PIT issues](https://github.com/{report['repository']}/actions/workflows/create-pit-issues.yml)"
+                  f" on `main` with `{report['run_id']}/{report['attempt']}` and the reviewed IDs only.", ""]
+    for finding in report["findings"]:
+        title, labels, body = draft(report, finding)
+        lines += [f"### {finding['id']} · {finding['module']}", "",
+                  f"- `{title}`  ", "  Suggested labels: " + ", ".join(f"`{v}`" for v in labels),
+                  "", body, ""]
+    return int(not passed), "\n".join(lines)
+
+
+def summarize(run, results, event, branch, minimum, matrix, modules=MODULES):
+    output = results / "report.json"
+    output.unlink(missing_ok=True)
+    report = dict(asdict(run), version=1, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY),
+                  event=event, branch=branch, threshold=minimum, modules=[], findings=[])
+    errors = []
+    if matrix != "success":
+        errors.append(f"Matrix result: {matrix}")
+    folders = {m: results / run.artifact(m) for m in modules}
+    expected = {p / "pit-reports/mutations.xml" for p in folders.values()}
+    if not modules or set(results.rglob("mutations.xml")) != expected:
+        errors.append("Expected exactly one report per selected module from this attempt.")
+    digests = set()
     for module, folder in folders.items():
+        item = {"module": module}
+        report["modules"].append(item)
         try:
             digest, n, counts, candidates, duration = read_module(run, module, folder)
             if digest in digests:
@@ -224,39 +304,19 @@ def summarize(run, results, event, branch, minimum, matrix):
         except (OSError, ValueError, ET.ParseError) as exc:
             errors.append(f"{module}: {exc}")
             continue
-        rows.append(row(module, n, counts, duration))
-        total.update(counts)
-        seconds += duration
-        tests += n
-        if candidates:
-            findings.extend([f"### {module}", ""])
-        # Suggestions only: no GitHub API calls or estimates of size/difficulty.
-        labels = "`enhancement`, `java`"
-        if module in ("outbox-spring-boot-starter", "outbox-spring-boot-starter-boot3"):
-            labels += ", `spring-boot`"
-        for (cls, method, mutator, description, status, source), numbers in sorted(candidates.items()):
-            url = f"https://github.com/{repo}/blob/{run.sha}/{source}"
-            links = ", ".join(f"[L{i}]({url}#L{i})" for i in sorted(numbers))
-            findings.append(f"- `{candidate_title(cls, method, description)}`  \n"
-                            f"  Suggested labels: {labels}  \n"
-                            f"  {status} `{cls}.{method}` · `{mutator.split('.')[-1]}` "
-                            f"({description}) · {links}")
-        findings.append("")
+        item.update(tests=n, seconds=duration, counts=counts)
+        for (cls, method, mutator, description, status), numbers in sorted(candidates.items()):
+            report["findings"].append({
+                "id": f"PIT-{len(report['findings']) + 1:02d}", "module": module,
+                "class": cls, "method": method, "mutator": mutator, "description": description,
+                "status": status, "lines": sorted(set(numbers)), "count": len(numbers)})
     if errors:
-        lines += ["## Technical failure", "", *[f"- {e}" for e in errors], "",
-                  "Check the module artifacts and re-run **all jobs** together."]
+        lines = heading(report) + ["## Technical failure", "", *[f"- {e}" for e in errors], "",
+                                   "Check the module artifacts and re-run **all jobs** together."]
         return 2, "\n".join(lines)
-
-    detected = detected_count(total)
-    passed = 100 * detected >= minimum * total.total()
-    lines += ["**Passed**" if passed else "**Below threshold**", "",
-              "| Module | Tests | D/N | Score | " + " | ".join(DETECTED) + " | Duration |",
-              "|---|" + "---:|" * (len(DETECTED) + 4),
-              *rows, row("**Combined**", tests, total, seconds), "",
-              "Duration sums module build and test times, not parallel wall time. "
-              "TIMED_OUT counts detected mutants, not job timeouts.", "",
-              "## Candidates for manual review", "", *findings]
-    return int(not passed), "\n".join(lines)
+    result = render(report)
+    output.write_text(json.dumps(report))
+    return result
 
 
 def main():
@@ -270,9 +330,11 @@ def main():
     env = os.environ
     if args.command == "validate":
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-        minimum = threshold(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], event.get("inputs") or {})
+        inputs = event.get("inputs") or {}
+        minimum = threshold(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], inputs)
+        modules = selected_modules(env["GITHUB_EVENT_NAME"], inputs)
         with Path(env["GITHUB_OUTPUT"]).open("a") as out:
-            print(f"threshold={minimum}", f"modules={json.dumps(MODULES)}", sep="\n", file=out)
+            print(f"threshold={minimum}", f"modules={json.dumps(modules)}", sep="\n", file=out)
         return 0
     if args.command == "local":
         minimum = threshold("workflow_dispatch", "refs/heads/local", {"threshold": args.minimum})
@@ -297,7 +359,7 @@ def main():
             return 0
         results = RESULTS
         status, text = summarize(run, results, env["GITHUB_EVENT_NAME"], env["GITHUB_REF_NAME"],
-                                 args.minimum, env["MATRIX_RESULT"])
+                                 args.minimum, env["MATRIX_RESULT"], json.loads(env["MODULES"]))
     results.mkdir(exist_ok=True)
     (results / "summary.md").write_text(text + "\n")
     print(text)

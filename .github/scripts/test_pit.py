@@ -3,13 +3,43 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from pit import MODULES, Run, summarize, threshold
+from pit import MODULES, Run, selected_modules, summarize, threshold
 
 
 class SettingsTest(unittest.TestCase):
+    def test_dispatch_matrix_output_and_schedule_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            event = Path(temp, "event.json")
+            inputs = {m: str(m == MODULES[1]).lower() for m in MODULES}
+            event.write_text(json.dumps({"inputs": dict(inputs, threshold="0")}))
+            for trigger, modules, minimum in (("workflow_dispatch", [MODULES[1]], "0"),
+                                               ("schedule", list(MODULES), "80")):
+                output = Path(temp, trigger)
+                env = dict(os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(output),
+                           GITHUB_EVENT_NAME=trigger, GITHUB_REF="refs/heads/main")
+                subprocess.run([sys.executable, "-B", Path(__file__).with_name("pit.py"), "validate"],
+                               env=env, check=True)
+                settings = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(settings["threshold"], minimum)
+                self.assertEqual(json.loads(settings["modules"]), modules)
+
+    def test_checkboxes(self):
+        event = "workflow_dispatch"
+        none = dict.fromkeys(MODULES, "false")
+        self.assertEqual(selected_modules(event, {}), MODULES)
+        self.assertEqual(selected_modules("schedule", none), MODULES)
+        for module in MODULES:
+            self.assertEqual(selected_modules(event, {**none, module: "true"}), (module,))
+        self.assertEqual(selected_modules(event, {MODULES[0]: False}), MODULES[1:])
+        for value in ("false", False, "yes", "", 1, None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                selected_modules(event, {**none, MODULES[0]: value})
+
     def test_run_scoped_threshold(self):
         def manual(inputs):
             return threshold("workflow_dispatch", "refs/heads/feature", inputs)
@@ -92,6 +122,28 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertNotIn("Combined", text)
         self.assertNotIn("Candidates", text)
+        self.assertFalse((self.results / "report.json").exists())
+
+    def test_selected_reports_only(self):
+        def subset(modules):
+            return summarize(self.run_id, self.results, "workflow_dispatch", "feature", 91,
+                             "success", modules)
+
+        for i in (0, 2, 3, 4):
+            shutil.rmtree(self.folders[i])
+        self.assertEqual(subset(MODULES[1:2])[0], 2)  # unexpected extra report
+        self.assertEqual(subset(MODULES)[0], 2)  # missing selected reports
+        status, text = subset((MODULES[1], MODULES[5]))
+        self.assertEqual(status, 1)
+        for expected in ("2/6", "18/20", "PIT-01", "PIT-02", "123/2", "create-pit-issues.yml"):
+            self.assertIn(expected, text)
+        self.assertNotIn("PIT-03", text)
+        self.assertNotIn(MODULES[0], text)
+        report = json.loads((self.results / "report.json").read_text())
+        self.assertEqual([f["module"] for f in report["findings"]], [MODULES[1], MODULES[5]])
+        shutil.rmtree(self.folders[5])
+        self.assertIn("1/6", subset(MODULES[1:2])[1])
+        self.technical()
 
     def test_one_exact_weighted_gate_and_both_starters(self):
         code, text = self.summary()
