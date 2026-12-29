@@ -285,6 +285,14 @@ Each numbered candidate includes an English test issue draft, for example:
 - `Transactional Outbox Pattern (Spring Boot Starter) - [Test]: Check the boundary in OutboxHealthIndicator.health()`\
   Suggested labels: `enhancement`, `java`, `spring-boot`, `help wanted`, `up-for-grabs`
 
+The report and the publisher share a [Markdown template for `[Test]` issues](.github/scripts/pit-test-issue.md).
+`SURVIVED` means the tests reached the code but did not detect PIT's change.
+`NO_COVERAGE` means no unit test in that run reached the linked code. Neither
+result alone proves a production bug. Each draft suggests what to assert, lists
+acceptance criteria and includes commands for the affected module. Run them
+from the repository root in order: the first runs unit tests and installs
+dependencies, and the second runs PIT only for that module.
+
 #### Publish reviewed PIT findings
 
 1. Review the draft, source lines and related issues. IDs such as `PIT-01` are
@@ -306,7 +314,9 @@ opening the form. For multiple IDs, replace the last argument with
 
 Only this manual workflow can write issues. It checks the saved artifact, run,
 attempt, matrix and score without re-running PIT. A failure solely at the score
-gate is eligible. Trusted `main` code rebuilds drafts from validated data.
+gate is eligible. Trusted `main` code rebuilds drafts from validated data using
+the current template, including for complete reports saved before the template
+was introduced. The workflow fields and CLI shortcut stay in the report only.
 New issues for every module get `enhancement`, `java`, `spring-boot`, `help wanted`
 and `up-for-grabs`, even when an older report suggests fewer labels. Existing
 issues are not relabeled. Assess `size/S` and `good first issue` manually.
@@ -329,3 +339,5 @@ git push origin v0.2.4
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
+See also [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and the [pull request template](.github/pull_request_template.md).

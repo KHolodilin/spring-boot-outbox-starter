@@ -1,0 +1,88 @@
+name: Bug report
+description: Report unexpected behavior in the outbox starter, its modules, or the demo apps.
+title: "Transactional Outbox Pattern (Spring Boot Starter) - [Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Remove secrets and personal data from configuration, logs, and sample payloads.
+        Do not report security vulnerabilities here.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      placeholder: After a restart, the recovery worker skips pending events on the orders channel.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal example and the relevant outbox settings, such as channels, queue type, and schema mode.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - outbox-core
+        - outbox-persistence-jdbc
+        - outbox-queue-memory
+        - outbox-queue-redis
+        - outbox-spring-boot-starter (Spring Boot 4.x)
+        - outbox-spring-boot-starter-boot3 (Spring Boot 3.2+)
+        - outbox-demo-kafka
+        - outbox-demo-rest
+        - Documentation
+        - Build or CI
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Outbox artifact and version or commit SHA
+      description: Use the artifact from your build or the commit you tested.
+      placeholder: spring-boot-outbox-starter-boot3 0.2.4
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include exact Spring Boot, Java, and PostgreSQL versions, plus Redis or Kafka versions if relevant.
+      placeholder: Spring Boot 3.5.16, Java 21, PostgreSQL 16, Redis 7.4
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or stack trace
+      description: Paste only the relevant lines with sensitive data removed.
+      render: shell
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for this problem.
+          required: true
+        - label: This report does not disclose a security vulnerability.
+          required: true

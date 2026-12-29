@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from pit import MODULES, REPOSITORY, Run, finding_key, render, summarize
+from pit import MODULES, REPOSITORY, Run, draft, finding_key, render, summarize
 from pit_issues import GitHub, main, publish
 
 
@@ -92,6 +92,45 @@ class PublishTest(unittest.TestCase):
             publish(api, reference, selection, io.StringIO())
         self.assertEqual(api.posts, [])
 
+    def test_report_and_publication_share_test_template(self):
+        report = example()
+        report["findings"][0].update(status="NO_COVERAGE", lines=[10, 15], count=2)
+        report["modules"][0]["counts"] = {"KILLED": 8, "NO_COVERAGE": 2}
+        api = FakeGitHub(report)
+        publish(api, "123", "PIT-01,PIT-02", io.StringIO())
+        markdown = render(report)[1]
+        for finding, issue in zip(report["findings"][:2], api.posts, strict=True):
+            module = finding["module"]
+            marker = f"\n\n<!-- pit-finding:v1:{finding_key(finding)} -->"
+            self.assertTrue(issue["body"].endswith(marker))
+            body = issue["body"].removesuffix(marker)
+            self.assertIn(body, markdown)
+            for section in ("Problem statement", "Proposed solution", "Acceptance criteria", "Verification"):
+                self.assertIn(f"#### {section}", body)
+            self.assertIn("Test the exact boundary", body)
+            self.assertIn(f"-pl {module} -am clean install -DskipITs", body)
+            self.assertIn(f"-pl {module} -Ppitest", body)
+            self.assertIn("test org.pitest:pitest-maven:mutationCoverage", body)
+            self.assertIn(f"{module}/target/pit-reports/index.html", body)
+            self.assertNotIn("gh workflow run", body)
+        self.assertIn("No unit test reached", api.posts[0]["body"])
+        self.assertNotIn("still passed", api.posts[0]["body"])
+        self.assertIn("Example.java#L15", api.posts[0]["body"])
+        self.assertIn("still passed", api.posts[1]["body"])
+        self.reject(FakeGitHub(report, markdown.replace("Test the exact boundary", "Skip the boundary", 1) + "\n"))
+
+    def test_checks_follow_mutation_evidence(self):
+        report = example()
+        for description, expected in (
+                ("removed call to java/util/Map::putAll", "observable effect of `Map.putAll()`"),
+                ("negated conditional", "condition true and false"),
+                ("replaced boolean return with true for org/Example::tick", "differs from `true`"),
+                ("Replaced integer subtraction with addition", "two operations give different results"),
+                ("other change", "distinguishes the original code")):
+            with self.subTest(description=description):
+                finding = dict(report["findings"][0], description=description)
+                self.assertIn(expected, draft(report, finding)[2])
+
     def test_saved_reports_keep_source_checks_and_publish_with_current_labels(self):
         report = example()
         markdown = render(report)[1] + "\n"
@@ -100,17 +139,24 @@ class PublishTest(unittest.TestCase):
         common = "Suggested labels: `enhancement`, `java`"
         current = common + ", `spring-boot`, `help wanted`, `up-for-grabs`"
         legacy = render(report, legacy_labels=True)[1] + "\n"
+        before_template = render(report, legacy_body=True)[1] + "\n"
+        self.assertIn("gh workflow run", before_template)
+        self.assertNotIn("Problem statement", before_template)
         self.assertEqual(legacy.count(common + "\n"), 4)
         self.assertEqual(legacy.count(common + ", `spring-boot`\n"), 2)
         self.assertNotIn("gh workflow run", legacy)
         previous = legacy.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
         for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", legacy),
+                              ("PIT - 1. Run mutation tests", before_template),
                               ("PIT - 1. Run mutation tests", markdown)):
             with self.subTest(name=name, legacy=summary != markdown):
                 api = FakeGitHub(report, summary)
                 api.run["name"] = name
                 publish(api, "123", "PIT-01, PIT-05, PIT-06", io.StringIO())
                 self.assertEqual([post["labels"] for post in api.posts], [self.expected_labels] * 3)
+                for post in api.posts:
+                    self.assertIn("#### Problem statement", post["body"])
+                    self.assertIn(post["body"].partition("\n\n<!-- pit-finding:")[0], markdown)
                 self.reject(FakeGitHub(report, summary.replace(url, url + ".other")))
                 self.reject(FakeGitHub(report, summary.replace(common, common + ", `github_actions`", 1)))
                 wrong_source = FakeGitHub(report, summary)

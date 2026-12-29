@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an improvement to the outbox starter, its modules, or the demo apps.
+title: "Transactional Outbox Pattern (Spring Boot Starter) - [Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What are you trying to do, and what gets in the way?
+      placeholder: I need to alert on the age of the oldest pending event for each outbox channel.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you want. Include an example API or configuration if helpful.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds have you tried, and where do they fall short?
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected components
+      description: Select both starters if the change applies to both Spring Boot versions.
+      multiple: true
+      options:
+        - outbox-core
+        - outbox-persistence-jdbc
+        - outbox-queue-memory
+        - outbox-queue-redis
+        - outbox-spring-boot-starter (Spring Boot 4.x)
+        - outbox-spring-boot-starter-boot3 (Spring Boot 3.2+)
+        - outbox-demo-kafka
+        - outbox-demo-rest
+        - Documentation
+        - Build or CI
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to submit a pull request for this feature.

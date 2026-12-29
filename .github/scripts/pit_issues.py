@@ -149,6 +149,9 @@ def verified_report(api, run_id, attempt):
     modules = validate_contents(report)
     below, text = render(report)
     if markdown != text + "\n":
+        # Reports with copyable fields from before the [Test] template.
+        _, text = render(report, legacy_body=True)
+    if markdown != text + "\n":
         # Both historical workflow names used the old module-specific labels.
         _, text = render(report, legacy_labels=True)
     if markdown != text + "\n":

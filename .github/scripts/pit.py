@@ -30,6 +30,7 @@ RESULTS = Path("pit-results")
 REPOSITORY = "KHolodilin/spring-boot-outbox-starter"
 ISSUE_LABELS = ("enhancement", "java", "spring-boot", "help wanted", "up-for-grabs")
 STEP_SUMMARY_LIMIT = 1024 * 1024
+TEST_ISSUE = Path(__file__).with_name("pit-test-issue.md").read_text(encoding="utf-8").rstrip()
 
 
 def selected_modules(event, inputs):
@@ -206,26 +207,35 @@ def row(name, tests, counts, seconds):
             f"| {values} | {seconds}s |")
 
 
-def candidate_title(cls, method, description):
-    # Describe what to check, not why the mutant survived. A title is not a diagnosis.
+def method_target(cls, method):
     owner = re.sub(r"\$\d+$", "", cls.split(".")[-1]).replace("$", ".")
     name = re.sub(r"^lambda\$(.+)\$\d+$", r"\1", method.split("(")[0])
-    target = f"{owner} constructor" if name == "<init>" else f"{owner}.{name}()"
+    return f"{owner} constructor" if name == "<init>" else f"{owner}.{name}()"
+
+
+def test_guidance(target, description):
+    """Keep the title and suggested assertion grounded in the mutation, not assumed business rules."""
     if description.startswith("removed call to "):
         call = description.rsplit("/", 1)[-1].replace("::", ".").replace("$", ".")
-        action = f"Verify the call to {call}() in {target}"
-    elif description == "changed conditional boundary":
-        action = f"Check the boundary in {target}"
-    elif description == "negated conditional":
-        action = f"Cover both branches in {target}"
-    elif "return" in description:
-        action = f"Verify the return value of {target}"
-    elif description.startswith("Replaced ") and " with " in description:
+        return (f"Verify the call to {call}() in {target}",
+                f"Check the observable effect of `{call}()` so the test catches a missing call.")
+    if description == "changed conditional boundary":
+        return (f"Check the boundary in {target}",
+                "Test the exact boundary and values on either side. Assert the outcome for each case.")
+    if description == "negated conditional":
+        return (f"Cover both branches in {target}",
+                "Choose inputs that make the condition true and false. Assert the outcome of each branch.")
+    if "return" in description:
+        check = "Assert the exact value the method should return."
+        if " with " in description:
+            replacement = description.split(" with ", 1)[1].split(" for ", 1)[0]
+            check = f"Choose a case where the expected return value differs from `{replacement}`. {check}"
+        return f"Verify the return value of {target}", check
+    if description.startswith("Replaced ") and " with " in description:
         operation = description.removeprefix("Replaced ").split(" with ")[0]
-        action = f"Check {operation} in {target}"
-    else:
-        action = f"Cover {target}"
-    return f"Transactional Outbox Pattern (Spring Boot Starter) - [Test]: {action}"
+        return (f"Check {operation} in {target}",
+                "Pick inputs for which the two operations give different results. Assert the expected result.")
+    return f"Cover {target}", "Choose an input that distinguishes the original code from the PIT change and assert the result."
 
 
 def finding_key(finding):
@@ -234,19 +244,38 @@ def finding_key(finding):
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def draft(report, finding):
+def issue_body(finding, target, links, check):
+    if finding["status"] == "NO_COVERAGE":
+        problem = f"No unit test reached the linked code in `{target}` during this PIT run (`NO_COVERAGE`)."
+        action = "Add a unit test that exercises this path."
+    else:
+        problem = (f"The unit tests reached the linked code in `{target}` but still passed "
+                   "when PIT changed it (`SURVIVED`).")
+        action = "Add or strengthen a unit test for this behavior."
+    return TEST_ISSUE.format(problem=problem, action=action, check=check,
+                             description=finding["description"], module=finding["module"],
+                             links=links, mutator=finding["mutator"].split(".")[-1])
+
+
+def draft(report, finding, *, legacy_body=False):
     module, cls, method = finding["module"], finding["class"], finding["method"]
     source = cls.split("$")[0].replace(".", "/") + ".java"
     base = f"https://github.com/{report['repository']}"
     url = f"{base}/blob/{report['sha']}/{module}/src/main/java/{source}"
     links = ", ".join(f"[L{i}]({url}#L{i})" for i in finding["lines"])
-    title = candidate_title(cls, method, finding["description"])
-    action = ("Add a unit test that exercises this path" if finding["status"] == "NO_COVERAGE"
-              else "Strengthen the assertions for this behavior")
-    body = (f"{action} in `{module}`. Verify that the test fails with the mutation and passes "
-            "with the original implementation.\n\n"
-            f"{finding['status']} `{cls}.{method}` · `{finding['mutator'].split('.')[-1]}` "
-            f"(`{finding['description']}`) · {links}")
+    target = method_target(cls, method)
+    subject, check = test_guidance(target, finding["description"])
+    title = f"Transactional Outbox Pattern (Spring Boot Starter) - [Test]: {subject}"
+    if legacy_body:
+        # Reproduce archived Markdown exactly for validation only.
+        action = ("Add a unit test that exercises this path" if finding["status"] == "NO_COVERAGE"
+                  else "Strengthen the assertions for this behavior")
+        body = (f"{action} in `{module}`. Verify that the test fails with the mutation and passes "
+                "with the original implementation.\n\n"
+                f"{finding['status']} `{cls}.{method}` · `{finding['mutator'].split('.')[-1]}` "
+                f"(`{finding['description']}`) · {links}")
+    else:
+        body = issue_body(finding, target, links, check)
     if report["event"] != "local":
         body += (f"\n\n[{finding['id']} · run {report['run_id']} · attempt {report['attempt']}]"
                  f"({base}/actions/runs/{report['run_id']}/attempts/{report['attempt']})")
@@ -272,7 +301,7 @@ def publication_fields(repo, reference, finding_id, workflow_link):
     return lines
 
 
-def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=False):
+def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=False, legacy_body=False):
     total = Counter()
     seconds = tests = 0
     rows = []
@@ -303,7 +332,7 @@ def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=Fa
         lines += [f"For multiple findings from this attempt, use comma-separated IDs, e.g. `{example}` in **findings** "
                   f"or replace the command's last argument with `\"findings={example}\"`.", ""]
     for finding in report["findings"]:
-        title, labels, body = draft(report, finding)
+        title, labels, body = draft(report, finding, legacy_body=legacy_body or legacy_labels)
         if legacy_labels:
             # Only for exact comparison with saved summaries, never for issue creation.
             labels = ["enhancement", "java"]
