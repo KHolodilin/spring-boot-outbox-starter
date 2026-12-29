@@ -294,20 +294,27 @@ def gh_command(repo, reference, findings):
             f'-f "run_id={reference}" -f "findings={findings}"')
 
 
-def publication_fields(repo, reference, finding_id, workflow_link, *, collapsed=True):
+def publication_fields(repo, reference, finding_id, workflow_link, *, collapsed=True, grouped=True):
     lines = [f"{workflow_link} → **Run workflow**", ""]
-    for field, value in (("Branch", "main"), ("run_id", reference), ("findings", finding_id)):
-        if collapsed:
-            lines += ["<details>", f"<summary>{field}</summary>", "", "```text", value, "```", "", "</details>", ""]
-        else:
+    fields = (("Branch", "main"), ("run_id", reference), ("findings", finding_id))
+    if collapsed and grouped:
+        lines += ["<details>", "<summary>Branch, run_id, findings</summary>", ""]
+        for field, value in fields:
             lines += [f"**{field}**", "", "```text", value, "```", ""]
+        lines += ["</details>", ""]
+    else:
+        for field, value in fields:
+            if collapsed:
+                lines += ["<details>", f"<summary>{field}</summary>", "", "```text", value, "```", "", "</details>", ""]
+            else:
+                lines += [f"**{field}**", "", "```text", value, "```", ""]
     lines += ["<details>", "<summary>Windows cmd.exe — running this command starts issue creation immediately</summary>",
               "", "```cmd", gh_command(repo, reference, finding_id),
               "```", "", "</details>", ""]
     return lines
 
 
-def module_commands(report, repo, reference):
+def module_commands(report, repo, reference, *, name_first=True):
     """One visible Windows command per module, with every finding ID from that module."""
     grouped = []
     for finding in report["findings"]:
@@ -320,12 +327,13 @@ def module_commands(report, repo, reference):
     lines = ["## Create issues by module", "",
              "Running a Windows cmd.exe command starts issue creation immediately.", ""]
     for module, ids in grouped:
-        lines += ["```cmd", gh_command(repo, reference, ", ".join(ids)), "```", "", module, ""]
+        command = ["```cmd", gh_command(repo, reference, ", ".join(ids)), "```", ""]
+        lines += [module, ""] + command if name_first else command + [module, ""]
     return lines
 
 
 def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=False, legacy_body=False,
-           legacy_fields=False):
+           legacy_fields=False, split_fields=False):
     total = Counter()
     seconds = tests = 0
     rows = []
@@ -367,9 +375,10 @@ def render(report, *, issues_workflow="PIT - 2. Create issues", legacy_labels=Fa
                   "", body, ""]
         if show_fields:
             lines += publication_fields(repo, reference, finding["id"], workflow_link,
-                                        collapsed=not (legacy_fields or legacy_body))
+                                        collapsed=not (legacy_fields or legacy_body),
+                                        grouped=not split_fields)
     if show_fields and not (legacy_fields or legacy_body):
-        lines += module_commands(report, repo, reference)
+        lines += module_commands(report, repo, reference, name_first=not split_fields)
     return int(not passed), "\n".join(lines)
 
 

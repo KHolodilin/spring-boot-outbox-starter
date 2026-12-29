@@ -183,16 +183,21 @@ class ReportTest(unittest.TestCase):
         for i, card in enumerate(cards, 1):
             finding = f"PIT-{i:02d}"
             self.assertIn("[PIT - 2. Create issues](https://github.com/owner/repo/actions/workflows/create-pit-issues.yml)", card)
-            for field, value in (("Branch", "main"), ("run_id", "123/2"), ("findings", finding)):
-                self.assertIn(f"<details>\n<summary>{field}</summary>\n\n```text\n{value}\n```\n\n</details>", card)
-                self.assertNotIn(f"**{field}**", card)
+            combined = ("<details>\n<summary>Branch, run_id, findings</summary>\n\n"
+                        "**Branch**\n\n```text\nmain\n```\n\n"
+                        f"**run_id**\n\n```text\n123/2\n```\n\n"
+                        f"**findings**\n\n```text\n{finding}\n```\n\n</details>")
+            self.assertIn(combined, card)
+            self.assertEqual(card.count("<details>"), 2)
+            for field in ("Branch", "run_id", "findings"):
+                self.assertNotIn(f"<summary>{field}</summary>", card)
             self.assertIn("starts issue creation immediately", card)
             self.assertIn('```cmd\ngh workflow run "create-pit-issues.yml" -R "owner/repo" --ref "main" '
                           f'-f "run_id=123/2" -f "findings={finding}"\n```', card)
         self.assertIn("starts issue creation immediately", footer)
         for module, finding in zip(MODULES[:3], ("PIT-01", "PIT-02", "PIT-03"), strict=True):
-            command = ('```cmd\ngh workflow run "create-pit-issues.yml" -R "owner/repo" --ref "main" '
-                       f'-f "run_id=123/2" -f "findings={finding}"\n```\n\n{module}\n')
+            command = (f'{module}\n\n```cmd\ngh workflow run "create-pit-issues.yml" -R "owner/repo" --ref "main" '
+                       f'-f "run_id=123/2" -f "findings={finding}"\n```\n')
             self.assertIn(command, footer)
 
     def test_preview_size_counts_utf8_bytes_and_keeps_whole_cards(self):
@@ -210,6 +215,7 @@ class ReportTest(unittest.TestCase):
         _, failure = self.summary(matrix="failure")
         for text in (local, failure):
             self.assertNotIn("gh workflow run", text)
+            self.assertNotIn("<summary>Branch, run_id, findings</summary>", text)
             self.assertNotIn("<summary>findings</summary>", text)
             self.assertNotIn("Create issues by module", text)
 
@@ -277,7 +283,9 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(titles.count(prefix + "Check the boundary in Example.call()"), 2)
         self.assertEqual(titles.count(prefix + "Cover Example.call()"), 5)
         footer = text.split("## Create issues by module", 1)[1]
-        self.assertIn('-f "findings=PIT-01, PIT-02"\n```\n\noutbox-core\n', footer)
+        self.assertIn('outbox-core\n\n```cmd\ngh workflow run "create-pit-issues.yml"', footer)
+        self.assertIn('-f "findings=PIT-01, PIT-02"\n```\n', footer)
+        self.assertNotIn('```\n\noutbox-core\n', footer)
 
     def test_suggested_labels_follow_each_title(self):
         self.fixture(0, 34, 50, uncovered=1)
