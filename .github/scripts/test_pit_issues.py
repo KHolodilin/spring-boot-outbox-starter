@@ -98,9 +98,11 @@ class PublishTest(unittest.TestCase):
         url = f"https://github.com/{REPOSITORY}/actions/workflows/create-pit-issues.yml"
         self.assertIn(f"[PIT - 2. Create issues]({url})", markdown)
         common = "Suggested labels: `enhancement`, `java`"
-        starter = common + ", `spring-boot`"
-        current = starter + ", `help wanted`, `up-for-grabs`"
-        legacy = markdown.replace(current, common, 4).replace(current, starter)
+        current = common + ", `spring-boot`, `help wanted`, `up-for-grabs`"
+        legacy = render(report, legacy_labels=True)[1] + "\n"
+        self.assertEqual(legacy.count(common + "\n"), 4)
+        self.assertEqual(legacy.count(common + ", `spring-boot`\n"), 2)
+        self.assertNotIn("gh workflow run", legacy)
         previous = legacy.replace("[PIT - 2. Create issues]", "[Create PIT issues]")
         for name, summary in (("Nightly PIT", previous), ("PIT - 1. Run mutation tests", legacy),
                               ("PIT - 1. Run mutation tests", markdown)):
@@ -115,6 +117,7 @@ class PublishTest(unittest.TestCase):
                 wrong_source.run.update(name=name, path=".github/workflows/ci.yml")
                 self.reject(wrong_source)
         self.reject(FakeGitHub(report, markdown.replace(current, common, 1)))
+        self.reject(FakeGitHub(report, markdown.replace('--ref "main"', '--ref "other"', 1)))
 
     def test_trim_deduplicate_check_closed_and_open_issues_and_ignore_prs(self):
         report = example()
