@@ -12,6 +12,7 @@ updates:
         patterns:
           - "org.springframework.boot*"
     ignore:
+      - dependency-name: "com.kholodilin:*"
       - dependency-name: "org.springframework:spring-core"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "org.springframework:spring-tx"
@@ -25,7 +26,9 @@ updates:
     directory: "/outbox-spring-boot-starter-boot3"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 5
+    allow:
+      - dependency-name: "org.springframework.boot:spring-boot-dependencies"
     groups:
       spring-boot3:
         patterns:
@@ -33,7 +36,7 @@ updates:
           - "com.fasterxml.jackson*"
     ignore:
       - dependency-name: "org.springframework.boot:*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"
